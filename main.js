@@ -1,5 +1,16 @@
 "use strict";
 
+/*
+ * Eisenhower Matrix (Diary) — fork of oamadorr/eisenhower-matrix-obsidian v1.3.0
+ * MIT License, see LICENSE and README.md.
+ *
+ * Data source: checkbox tasks (`- [ ] ...`) inside your diary notes
+ * (default folder: 10-个人日记). A task joins a quadrant when its line carries
+ * one of the quadrant tags (#q1–#q4 by default). The diary line is the single
+ * source of truth; the plugin keeps no task store of its own and only ever
+ * rewrites the one line you acted on.
+ */
+
 const {
   Plugin,
   ItemView,
@@ -12,6 +23,7 @@ const {
   Component,
   Keymap,
   Platform,
+  TFile,
   normalizePath,
   setIcon,
 } = require("obsidian");
@@ -19,7 +31,18 @@ const {
 const VIEW_TYPE = "eisenhower-matrix-view";
 
 const DEFAULT_SETTINGS = {
-  dataFile: "Eisenhower Matrix.md",
+  diaryFolder: "10-个人日记",
+  excludeFolders: ["10-个人日记/模板"],
+  qTags: {
+    do: "#q1",
+    schedule: "#q2",
+    delegate: "#q3",
+    eliminate: "#q4",
+  },
+  doneWithinDays: 7,
+  newTaskHeading: "今天要完成的事",
+  dailyNotePath: "10-个人日记/{{YYYY}}/{{YYYY-MM-DD}}.md",
+  dailyTemplate: "",
   autoCompleteEliminate: true,
 };
 
@@ -27,7 +50,6 @@ const QUADRANTS = [
   {
     id: "q1",
     cls: "q1",
-    icon: "🔴", /* data file headings only */
     num: 1,
     lucide: "zap",
     axes: "Urgent · Important",
@@ -38,7 +60,6 @@ const QUADRANTS = [
   {
     id: "q2",
     cls: "q2",
-    icon: "🔵", /* data file headings only */
     num: 2,
     lucide: "calendar",
     axes: "Not urgent · Important",
@@ -49,7 +70,6 @@ const QUADRANTS = [
   {
     id: "q3",
     cls: "q3",
-    icon: "🟡", /* data file headings only */
     num: 3,
     lucide: "users",
     axes: "Urgent · Not important",
@@ -60,7 +80,6 @@ const QUADRANTS = [
   {
     id: "q4",
     cls: "q4",
-    icon: "⚫", /* data file headings only */
     num: 4,
     lucide: "archive-x",
     axes: "Not urgent · Not important",
@@ -77,6 +96,13 @@ function localDate(offsetDays = 0) {
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
   return `${d.getFullYear()}-${m}-${day}`;
+}
+
+/* Whole days between two local YYYY-MM-DD dates (to − from) */
+function diffDays(from, to) {
+  const [fy, fm, fd] = from.split("-").map(Number);
+  const [ty, tm, td] = to.split("-").map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86400000);
 }
 
 /* Strip the common indentation of sub-item lines so they render as a list */
@@ -104,306 +130,289 @@ function getQuadrant(urgent, important) {
   return "eliminate";
 }
 
-/* ── Data file model ──
- * The markdown file is the source of truth. Parsing keeps every line it does
- * not understand (frontmatter, notes, callouts, other headings) and attaches
- * indented lines to the task above them, so a write never drops user content.
+/* ── Diary line model ──
+ * The diary lines are the source of truth. Parsing understands only the
+ * checkbox line itself; every other line (frontmatter, headings, notes,
+ * sub-items) is left byte-for-byte untouched. Writing rewrites only the one
+ * line the user acted on.
+ *
+ * Canonical task line:  - [ ] text #q2 👤 name 📅 YYYY-MM-DD
  */
-
-const QUADRANT_HEADER = /^## .*(Do Now|Schedule|Delegate|Eliminate)/i;
-const OTHER_HEADER = /^#{1,2} /;
-const TASK_LINE = /^- \[([ xX])\] (.+)/;
-const CHILD_LINE = /^[ \t]+\S/;
-const PLACEHOLDER = /^\*No tasks\*\s*$/;
-const DONE_MARK = /^- \[[ xX]\]/;
 
 class ConflictError extends Error {}
 
-function headerTag(title) {
-  const h = title.toLowerCase();
-  if (h === "do now") return "do";
-  if (h === "schedule") return "schedule";
-  if (h === "delegate") return "delegate";
-  return "eliminate";
+const TASK_LINE = /^- \[([ xX])\] (.+)$/;
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function parseTaskLine(raw) {
-  let text = raw;
+function normalizeSpaces(s) {
+  return s.replace(/[ \t]{2,}/g, " ").trim();
+}
+
+/* Pull the first quadrant tag out of a body string */
+function stripQuadrantTag(body, qTags) {
+  let best = null;
+  for (const q of Object.keys(qTags)) {
+    const tag = qTags[q];
+    if (!tag) continue;
+    const re = new RegExp(`(^|\\s)${escapeRegExp(tag)}(?=\\s|$)`);
+    const m = re.exec(body);
+    if (!m) continue;
+    if (!best || m.index < best.index) best = { q, m };
+  }
+  if (!best) return { q: null, body };
+  const start = best.m.index + best.m[1].length;
+  const end = start + qTags[best.q].length;
+  return { q: best.q, body: `${body.slice(0, start)} ${body.slice(end)}` };
+}
+
+/* Parse everything after the checkbox: text, quadrant tag, date, person */
+function parseTaskBody(body, qTags = DEFAULT_SETTINGS.qTags) {
+  let working = ` ${body} `;
   let date = null;
   let person = null;
 
-  const dateMatch = raw.match(/📅\s*(\d{4}-\d{2}-\d{2})/);
+  const tagged = stripQuadrantTag(working, qTags);
+  const q = tagged.q;
+  working = tagged.body;
+
+  const dateMatch = working.match(/📅\s*(\d{4}-\d{2}-\d{2})/);
   if (dateMatch) {
     date = dateMatch[1];
-    text = text.replace(/\s*📅\s*\d{4}-\d{2}-\d{2}/, "").trim();
+    working = working.replace(dateMatch[0], " ");
   }
 
-  const personMatch = raw.match(/👤\s*(.+?)(?:\s*📅|$)/);
+  /* Person runs until 📅, another #tag, or the end of the line */
+  const personMatch = working.match(/👤\s*(.+?)(?=\s+(?:#[^\s#]+|📅)|$)/);
   if (personMatch) {
-    person = personMatch[1].trim();
-    text = text.replace(/\s*👤\s*.+?(?=\s*📅|$)/, "").trim();
+    person = personMatch[1].trim() || null;
+    working =
+      working.slice(0, personMatch.index) +
+      " " +
+      working.slice(personMatch.index + personMatch[0].length);
   }
 
-  return { text, date, person };
+  return { text: normalizeSpaces(working), q, date, person };
 }
 
-function formatTaskLine(task) {
-  let line = `- [${task.done ? "x" : " "}] ${task.text}`;
+function parseTaskLine(raw, qTags = DEFAULT_SETTINGS.qTags) {
+  const m = TASK_LINE.exec(raw);
+  if (!m) return null;
+  const done = m[1] !== " ";
+  return { done, ...parseTaskBody(m[2], qTags) };
+}
+
+function formatTaskLine(task, qTags = DEFAULT_SETTINGS.qTags) {
+  let line = `- [${task.done ? "x" : " "}] ${task.text || ""}`;
+  if (task.q && qTags[task.q]) line += ` ${qTags[task.q]}`;
   if (task.person) line += ` 👤 ${task.person}`;
   if (task.date) line += ` 📅 ${task.date}`;
   return line;
 }
 
-function skeletonMarkdown() {
-  const lines = ["---", "tags:", "  - eisenhower", "---", "", "# Eisenhower Matrix", ""];
-  for (const q of QUADRANTS) {
-    lines.push(`## ${q.icon} ${q.title}`, `*${q.subtitle}*`, "", "*No tasks*", "");
-  }
-  return lines.join("\n");
+/* Checkbox flip only — the rest of the line stays byte-identical */
+function lineSetDone(raw, done) {
+  return raw.replace(/^- \[[ xX]\]/, done ? "- [x]" : "- [ ]");
 }
 
-function parseDoc(content) {
-  const eol = content.includes("\r\n") ? "\r\n" : "\n";
-  const doc = { eol, preamble: [], sections: [] };
-  let section = null;
-  let lastTask = null;
+function mutateTaskLine(raw, qTags, mutate) {
+  const task = parseTaskLine(raw, qTags);
+  if (!task) return raw;
+  mutate(task);
+  return formatTaskLine(task, qTags);
+}
 
-  for (const line of content.split(/\r?\n/)) {
-    const headerMatch = line.match(QUADRANT_HEADER);
-    if (headerMatch) {
-      section = { tag: headerTag(headerMatch[1]), header: line, items: [] };
-      doc.sections.push(section);
-      lastTask = null;
+function lineSetQuadrant(raw, q, qTags) {
+  return mutateTaskLine(raw, qTags, (t) => {
+    t.q = q;
+  });
+}
+
+function lineClearQuadrant(raw, qTags) {
+  return mutateTaskLine(raw, qTags, (t) => {
+    t.q = null;
+  });
+}
+
+function lineSetText(raw, text, qTags) {
+  return mutateTaskLine(raw, qTags, (t) => {
+    t.text = text;
+  });
+}
+
+function lineSetDate(raw, date, qTags) {
+  return mutateTaskLine(raw, qTags, (t) => {
+    t.date = date || null;
+  });
+}
+
+function lineSetPerson(raw, person, qTags) {
+  return mutateTaskLine(raw, qTags, (t) => {
+    t.person = person || null;
+  });
+}
+
+/* Diary date from a YYYY-MM-DD.md filename, else "" */
+function dayFromPath(path) {
+  const base = String(path || "").split("/").pop() || "";
+  const m = base.match(/^(\d{4}-\d{2}-\d{2})\.md$/);
+  return m ? m[1] : "";
+}
+
+/* Every top-level `- [ ]` task in a note; indented lines are its sub-items */
+function extractTasks(content, { path = "", qTags = DEFAULT_SETTINGS.qTags } = {}) {
+  const sourceDate = dayFromPath(path);
+  const lines = String(content || "").split(/\r?\n/);
+  const tasks = [];
+  let last = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const m = TASK_LINE.exec(line);
+    if (m) {
+      const parsed = parseTaskLine(line, qTags);
+      last = {
+        path,
+        line: i,
+        raw: line,
+        sourceDate,
+        done: parsed.done,
+        text: parsed.text,
+        q: parsed.q,
+        date: parsed.date,
+        person: parsed.person,
+        children: [],
+        uid: `${path}#${i}`,
+      };
+      tasks.push(last);
       continue;
     }
-    if (!section) {
-      doc.preamble.push(line);
+    if (last && /^[ \t]+\S/.test(line)) {
+      last.children.push(line);
       continue;
     }
-    if (OTHER_HEADER.test(line)) {
-      section = { tag: null, header: line, items: [] };
-      doc.sections.push(section);
-      lastTask = null;
-      continue;
-    }
-    if (section.tag) {
-      const taskMatch = line.match(TASK_LINE);
-      if (taskMatch) {
-        lastTask = {
-          kind: "task",
-          raw: line,
-          done: taskMatch[1] !== " ",
-          ...parseTaskLine(taskMatch[2].trim()),
-          children: [],
-        };
-        section.items.push(lastTask);
-        continue;
-      }
-      if (lastTask && CHILD_LINE.test(line)) {
-        lastTask.children.push(line);
-        continue;
-      }
-    }
-    lastTask = null;
-    section.items.push({ kind: "line", raw: line });
+    last = null;
   }
-  return doc;
+  return tasks;
 }
 
-function serializeDoc(doc) {
-  const lines = [...doc.preamble];
-  for (const section of doc.sections) {
-    lines.push(section.header);
-    for (const item of section.items) {
-      lines.push(item.raw);
-      if (item.kind === "task") lines.push(...item.children);
-    }
-  }
-  return lines.join(doc.eol);
-}
-
-function taskRefs(doc, tag) {
-  const refs = [];
-  for (const section of doc.sections) {
-    if (section.tag !== tag) continue;
-    section.items.forEach((item) => {
-      if (item.kind === "task") refs.push({ section, task: item });
-    });
-  }
-  return refs;
-}
-
-function docToData(doc) {
+/* Group tagged tasks into four quadrants and order them for display */
+function buildMatrix(tasks, { today = localDate(), doneWithinDays = DEFAULT_SETTINGS.doneWithinDays } = {}) {
   const data = { do: [], schedule: [], delegate: [], eliminate: [] };
-  for (const q of QUADRANTS) {
-    data[q.tag] = taskRefs(doc, q.tag).map(({ task }) => ({
-      text: task.text,
-      done: task.done,
-      date: task.date,
-      person: task.person,
-      children: task.children,
-    }));
+  for (const t of tasks || []) {
+    if (!t.q || !data[t.q]) continue;
+    if (t.done) {
+      if (doneWithinDays < 0) continue;
+      if (!t.sourceDate || !today) continue;
+      if (diffDays(t.sourceDate, today) > doneWithinDays) continue;
+    }
+    data[t.q].push(t);
+  }
+  const noDate = "9999-99-99";
+  for (const key of Object.keys(data)) {
+    data[key].sort((a, b) => {
+      const d = (a.date || noDate).localeCompare(b.date || noDate);
+      if (d !== 0) return d;
+      const s = (b.sourceDate || "").localeCompare(a.sourceDate || "");
+      if (s !== 0) return s;
+      if (a.path !== b.path) return a.path.localeCompare(b.path);
+      return a.line - b.line;
+    });
   }
   return data;
 }
 
-/* Find the task the user acted on; refuse if the file changed under it */
-function findTask(doc, tag, index, expectText) {
-  const ref = taskRefs(doc, tag)[index];
-  if (!ref || (expectText !== undefined && ref.task.text !== expectText)) {
-    throw new ConflictError();
-  }
-  return ref;
-}
+/* Locate the exact task line in the file's current content and rewrite just
+ * that line. Prefers the original line number when the line still matches
+ * there, falls back to a unique raw-line match. Throws ConflictError when the
+ * line moved, vanished, or became ambiguous — the caller writes nothing. */
+function replaceTaskLine(content, target, transform) {
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  const lines = content.split(/\r?\n/);
+  let idx = -1;
 
-function isBlank(item) {
-  return item.kind === "line" && item.raw.trim() === "";
-}
-
-function sectionHasTasks(section) {
-  return section.items.some((i) => i.kind === "task");
-}
-
-function dropPlaceholders(section) {
-  section.items = section.items.filter(
-    (i) => !(i.kind === "line" && PLACEHOLDER.test(i.raw))
-  );
-}
-
-/* Where a new task goes in a section: after the last task, else in place of
- * the placeholder, else after the subtitle's blank line. */
-function insertIndex(section) {
-  const items = section.items;
-  for (let i = items.length - 1; i >= 0; i--) {
-    if (items[i].kind === "task") return i + 1;
-  }
-  const ph = items.findIndex((i) => i.kind === "line" && PLACEHOLDER.test(i.raw));
-  if (ph >= 0) return ph;
-  let last = -1;
-  items.forEach((item, i) => {
-    if (!isBlank(item)) last = i;
-  });
-  let pos = last + 1;
-  if (items[pos] && isBlank(items[pos]) && pos + 1 < items.length) pos++;
-  return pos;
-}
-
-function sectionFor(doc, tag) {
-  const existing = doc.sections.filter((s) => s.tag === tag);
-  if (existing.length) return existing[existing.length - 1];
-
-  const q = QUADRANTS.find((x) => x.tag === tag);
-  const prev = doc.sections.length
-    ? doc.sections[doc.sections.length - 1].items
-    : null;
-  const lastLine = prev
-    ? prev.length
-      ? prev[prev.length - 1].raw
-      : doc.sections[doc.sections.length - 1].header
-    : doc.preamble[doc.preamble.length - 1];
-  const section = {
-    tag,
-    header: `## ${q.icon} ${q.title}`,
-    items: [{ kind: "line", raw: `*${q.subtitle}*` }, { kind: "line", raw: "" }],
-  };
-  if (lastLine !== undefined && lastLine.trim() !== "") {
-    if (prev) prev.push({ kind: "line", raw: "" });
-    else doc.preamble.push("");
-  }
-  section.items.push({ kind: "line", raw: "*No tasks*" }, { kind: "line", raw: "" });
-  doc.sections.push(section);
-  return section;
-}
-
-function insertTask(doc, tag, task, beforeTask) {
-  let section;
-  let at;
-  if (beforeTask) {
-    section = doc.sections.find((s) => s.items.includes(beforeTask));
-    at = section.items.indexOf(beforeTask);
+  if (Number.isInteger(target.line) && lines[target.line] === target.raw) {
+    idx = target.line;
   } else {
-    section = sectionFor(doc, tag);
-    at = insertIndex(section);
-  }
-  section.items.splice(at, 0, task);
-  dropPlaceholders(section);
-}
-
-function detachTask(section, task) {
-  const at = section.items.indexOf(task);
-  section.items.splice(at, 1);
-  if (!sectionHasTasks(section) && !section.items.some((i) => PLACEHOLDER.test(i.raw))) {
-    section.items.splice(at, 0, { kind: "line", raw: "*No tasks*" });
-  }
-}
-
-/* Rewrite the line from its fields; a pure done-toggle only flips the mark */
-function touchTask(task, onlyDone) {
-  task.raw = onlyDone
-    ? task.raw.replace(DONE_MARK, `- [${task.done ? "x" : " "}]`)
-    : formatTaskLine(task);
-}
-
-const ops = {
-  add(doc, tag, { text, done, date, person }) {
-    const task = {
-      kind: "task",
-      text,
-      done: !!done,
-      date: date || null,
-      person: person || null,
-      children: [],
-    };
-    touchTask(task, false);
-    insertTask(doc, tag, task);
-  },
-  remove(doc, tag, index, expectText) {
-    const { section, task } = findTask(doc, tag, index, expectText);
-    detachTask(section, task);
-  },
-  toggle(doc, tag, index, expectText) {
-    const { task } = findTask(doc, tag, index, expectText);
-    task.done = !task.done;
-    touchTask(task, true);
-  },
-  updateText(doc, tag, index, expectText, newText) {
-    const { task } = findTask(doc, tag, index, expectText);
-    task.text = newText;
-    touchTask(task, false);
-  },
-  reorder(doc, tag, fromIndex, toIndex, expectText) {
-    const refs = taskRefs(doc, tag);
-    const { section, task } = findTask(doc, tag, fromIndex, expectText);
-    if (toIndex === fromIndex || toIndex === fromIndex + 1) return;
-    const before = toIndex < refs.length ? refs[toIndex].task : null;
-    section.items.splice(section.items.indexOf(task), 1);
-    if (before) {
-      insertTask(doc, tag, task, before);
-    } else {
-      const last = refs[refs.length - 1];
-      const lastSection = last.section;
-      lastSection.items.splice(lastSection.items.indexOf(last.task) + 1, 0, task);
+    const hits = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i] === target.raw) hits.push(i);
     }
-  },
-  move(doc, fromTag, index, toTag, expectText, meta, settings) {
-    const { section, task } = findTask(doc, fromTag, index, expectText);
-    const before = { done: task.done, date: task.date, person: task.person };
+    if (hits.length === 1) idx = hits[0];
+  }
+  if (idx < 0) throw new ConflictError();
 
-    if (toTag === "eliminate" && settings.autoCompleteEliminate) task.done = true;
-    if (fromTag === "eliminate" && settings.autoCompleteEliminate) task.done = false;
-    if (fromTag === "schedule" && toTag !== "schedule") task.date = null;
-    if (fromTag === "delegate" && toTag !== "delegate") task.person = null;
-    if (meta && meta.date) task.date = meta.date;
-    if (meta && meta.person) task.person = meta.person;
+  const next = transform(lines[idx]);
+  if (next === lines[idx]) return { content, changed: false, line: idx };
+  lines[idx] = next;
+  return { content: lines.join(eol), changed: true, line: idx };
+}
 
-    const fieldsChanged = task.date !== before.date || task.person !== before.person;
-    if (fieldsChanged) touchTask(task, false);
-    else if (task.done !== before.done) touchTask(task, true);
+/* Add a task line under a heading (after its last task) or at the end */
+function insertTaskIntoSection(content, heading, taskLine) {
+  const text = String(content || "");
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.split(/\r?\n/);
 
-    detachTask(section, task);
-    insertTask(doc, toTag, task);
-  },
-};
+  let headingIdx = -1;
+  if (heading) {
+    const hre = new RegExp(`^#{1,6}\\s+${escapeRegExp(heading)}\\s*$`);
+    headingIdx = lines.findIndex((l) => hre.test(l));
+  }
+
+  if (headingIdx >= 0) {
+    const level = (lines[headingIdx].match(/^#+/) || [""])[0].length;
+    let end = lines.length;
+    for (let i = headingIdx + 1; i < lines.length; i++) {
+      const hm = lines[i].match(/^(#{1,6})\s+/);
+      if (hm && hm[1].length <= level) {
+        end = i;
+        break;
+      }
+    }
+    let lastTaskIdx = -1;
+    for (let i = headingIdx + 1; i < end; i++) {
+      if (TASK_LINE.test(lines[i])) lastTaskIdx = i;
+    }
+    let insertAt;
+    if (lastTaskIdx >= 0) {
+      insertAt = lastTaskIdx + 1;
+      while (insertAt < end && /^[ \t]+\S/.test(lines[insertAt])) insertAt++;
+    } else {
+      /* Empty section: sit right under the heading (or after its prose),
+       * keeping a trailing blank line before the next heading */
+      insertAt = end;
+      while (insertAt - 1 > headingIdx && lines[insertAt - 1].trim() === "") insertAt--;
+    }
+    lines.splice(insertAt, 0, taskLine);
+    return lines.join(eol);
+  }
+
+  while (lines.length && lines[lines.length - 1] === "") lines.pop();
+  if (lines.length === 0) return `${taskLine}${eol}`;
+  if (!/^[ \t]*$/.test(lines[lines.length - 1])) lines.push("");
+  lines.push(taskLine);
+  return `${lines.join(eol)}${eol}`;
+}
+
+/* Expand date tokens: {{YYYY}}, {{MM}}, {{DD}}, {{YYYY-MM-DD}}, {{date}}, {{date:FORMAT}} */
+function expandDate(pattern, dateStr) {
+  const [y, m, d] = String(dateStr).split("-");
+  const fill = (fmt) => fmt.replace(/YYYY/g, y).replace(/MM/g, m).replace(/DD/g, d);
+  return String(pattern)
+    .replace(/\{\{\s*date(?::([^}]+))?\s*\}\}/g, (_, fmt) => (fmt ? fill(fmt.trim()) : dateStr))
+    .replace(/\{\{\s*(YYYY-MM-DD|YYYY|MM|DD)\s*\}\}/g, (_, tok) => fill(tok));
+}
+
+/* Fill a daily note template: {{title}} plus the date tokens above */
+function renderTemplate(template, { date, title = "" }) {
+  const withTitle = String(template || "").replace(/\{\{\s*title\s*\}\}/g, title);
+  return expandDate(withTitle, date);
+}
+
+/* ── Modals (ported from upstream, diary wording) ── */
 
 class MoveTaskModal extends Modal {
   constructor(app, targetQuadrant, onConfirm, plugin) {
@@ -438,6 +447,8 @@ class MoveTaskModal extends Modal {
         cls: "eisenhower-modal-input",
       });
 
+      const errorEl = contentEl.createDiv({ cls: "eisenhower-modal-error hidden" });
+
       for (const qd of quickDates) {
         const qBtn = quickDatesRow.createEl("button", { text: qd.label });
         qBtn.addEventListener("click", () => {
@@ -446,8 +457,6 @@ class MoveTaskModal extends Modal {
           errorEl.classList.add("hidden");
         });
       }
-
-      const errorEl = contentEl.createDiv({ cls: "eisenhower-modal-error hidden" });
 
       const btnRow = contentEl.createDiv({ cls: "eisenhower-modal-actions" });
       const cancelBtn = btnRow.createEl("button", {
@@ -499,10 +508,12 @@ class MoveTaskModal extends Modal {
         cls: "eisenhower-modal-input",
       });
 
-      /* Autocomplete suggestions */
+      /* Autocomplete suggestions from existing tasks */
       const suggestionsRow = contentEl.createDiv({ cls: "eisenhower-modal-suggestions" });
+      const errorEl = contentEl.createDiv({ cls: "eisenhower-modal-error hidden" });
+
       if (this.plugin) {
-        this.plugin.loadData_().then((data) => {
+        this.plugin.loadMatrix().then((data) => {
           const persons = new Set();
           for (const key of Object.keys(data)) {
             for (const t of data[key]) {
@@ -522,8 +533,6 @@ class MoveTaskModal extends Modal {
           }
         });
       }
-
-      const errorEl = contentEl.createDiv({ cls: "eisenhower-modal-error hidden" });
 
       const btnRow = contentEl.createDiv({ cls: "eisenhower-modal-actions" });
       const cancelBtn = btnRow.createEl("button", {
@@ -565,7 +574,7 @@ class MoveTaskModal extends Modal {
   }
 }
 
-/* ── Quick capture: add a task from anywhere ── */
+/* ── Quick capture: add a task from anywhere (lands in today's diary) ── */
 
 class QuickAddModal extends Modal {
   constructor(app, plugin) {
@@ -578,7 +587,7 @@ class QuickAddModal extends Modal {
   onOpen() {
     const { contentEl } = this;
     contentEl.addClass("eisenhower-modal", "eisenhower-quick-add");
-    contentEl.createEl("h3", { text: "Add task to Eisenhower Matrix" });
+    contentEl.createEl("h3", { text: "Add task to today's diary" });
 
     const input = contentEl.createEl("input", {
       attr: { type: "text", placeholder: "Type a task..." },
@@ -641,7 +650,7 @@ class QuickAddModal extends Modal {
       cls: "eisenhower-modal-input",
     });
     const suggestionsRow = personWrap.createDiv({ cls: "eisenhower-modal-suggestions" });
-    this.plugin.loadData_().then((data) => {
+    this.plugin.loadMatrix().then((data) => {
       const persons = new Set();
       for (const key of Object.keys(data)) {
         for (const t of data[key]) if (t.person) persons.add(t.person);
@@ -718,7 +727,7 @@ class QuickAddModal extends Modal {
         this.plugin.settings.autoCompleteEliminate && quadrant === "eliminate";
       await this.plugin.addTask(quadrant, text, done, meta);
       const q = QUADRANTS.find((x) => x.tag === quadrant);
-      new Notice(`Added to ${q.title}`);
+      new Notice(`Added to ${q.title} — today's diary`);
       this.close();
     };
 
@@ -758,6 +767,8 @@ class QuickAddModal extends Modal {
   }
 }
 
+/* ── Matrix view ── */
+
 class EisenhowerView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf);
@@ -778,9 +789,11 @@ class EisenhowerView extends ItemView {
   getViewType() {
     return VIEW_TYPE;
   }
+
   getDisplayText() {
     return "Eisenhower Matrix";
   }
+
   getIcon() {
     return "layout-grid";
   }
@@ -794,7 +807,7 @@ class EisenhowerView extends ItemView {
     if (this.mdComponent) this.mdComponent.unload();
   }
 
-  /* The file changed (our own write, another tab, or sync): re-read it.
+  /* A diary note changed (our own write, another tab, sync): re-read.
    * An inline edit in progress is never interrupted; it renders on finish. */
   requestRefresh() {
     if (this.editing) {
@@ -816,9 +829,9 @@ class EisenhowerView extends ItemView {
     quadrants.forEach((el) => el.classList.remove("quadrant-dragover"));
   }
 
-  promptAndMoveTask(fromQuadrant, index, toQuadrant, expectText) {
+  promptAndMoveTask(task, toQuadrant) {
     const move = async (meta) => {
-      await this.plugin.moveTask(fromQuadrant, index, toQuadrant, expectText, meta);
+      await this.plugin.moveTask(task, toQuadrant, meta);
       await this.render();
     };
     if (toQuadrant === "schedule" || toQuadrant === "delegate") {
@@ -830,7 +843,7 @@ class EisenhowerView extends ItemView {
 
   async render() {
     const seq = ++this.renderSeq;
-    const data = await this.plugin.loadData_();
+    const data = await this.plugin.loadMatrix();
     if (seq !== this.renderSeq) return;
 
     const container = this.containerEl.children[1];
@@ -838,7 +851,6 @@ class EisenhowerView extends ItemView {
     container.empty();
     if (this.mdComponent) this.removeChild(this.mdComponent);
     this.mdComponent = this.addChild(new Component());
-    this.sourcePath = this.plugin.dataPath();
 
     const wrap = container.createDiv({ cls: "eisenhower-container" });
 
@@ -986,7 +998,7 @@ class EisenhowerView extends ItemView {
 
       const quadrant = getQuadrant(this.isUrgent, this.isImportant);
 
-      let meta = {};
+      const meta = {};
 
       if (quadrant === "schedule") {
         const date = this.dateInput.value;
@@ -1040,6 +1052,16 @@ class EisenhowerView extends ItemView {
       if (e.key === "Enter") addTask();
     });
 
+    /* Onboarding hint while the matrix is empty */
+    const total = QUADRANTS.reduce((n, q) => n + (data[q.tag] ? data[q.tag].length : 0), 0);
+    if (total === 0) {
+      const tagList = QUADRANTS.map((q) => this.plugin.settings.qTags[q.tag]).join(" ");
+      wrap.createDiv({
+        cls: "eisenhower-empty-hint",
+        text: `No tagged tasks in ${this.plugin.settings.diaryFolder} yet — add ${tagList} to a diary to-do line and it shows up here.`,
+      });
+    }
+
     /* ── Matrix: axes outside, four equal cells forming a cross ── */
     const grid = wrap.createDiv({ cls: "eisenhower-matrix" });
     grid.createDiv({ cls: "matrix-axis axis-urgent", text: "Urgent" });
@@ -1061,7 +1083,7 @@ class EisenhowerView extends ItemView {
         ? tasks.filter((t) => !t.done)
         : tasks;
 
-      /* Drag & Drop — drop zone */
+      /* Drag & Drop — cross-quadrant only; order follows due date */
       quadrantEl.addEventListener("dragover", (e) => {
         e.preventDefault();
         this.clearDropHighlights();
@@ -1077,25 +1099,9 @@ class EisenhowerView extends ItemView {
         this.clearDropHighlights();
         try {
           const transfer = JSON.parse(e.dataTransfer.getData("text/plain"));
-          if (transfer.quadrant === q.tag) {
-            /* Reorder within same quadrant */
-            const taskEls = quadrantEl.querySelectorAll(".eisenhower-task");
-            let toIndex = tasks.length;
-            for (let ti = 0; ti < taskEls.length; ti++) {
-              const rect = taskEls[ti].getBoundingClientRect();
-              if (e.clientY < rect.top + rect.height / 2) {
-                toIndex = parseInt(taskEls[ti].dataset.originalIndex);
-                break;
-              }
-            }
-            if (transfer.index !== toIndex) {
-              this.plugin
-                .reorderTask(q.tag, transfer.index, toIndex, transfer.text)
-                .then(() => this.render());
-            }
-          } else {
-            this.promptAndMoveTask(transfer.quadrant, transfer.index, q.tag, transfer.text);
-          }
+          if (!transfer || !transfer.task) return;
+          if (transfer.quadrant === q.tag) return;
+          this.promptAndMoveTask(transfer.task, q.tag);
         } catch (err) {
           /* ignore bad data */
         }
@@ -1121,9 +1127,8 @@ class EisenhowerView extends ItemView {
 
       const taskList = quadrantEl.createDiv({ cls: "quadrant-tasks" });
 
-      for (let i = 0; i < displayTasks.length; i++) {
-        const originalIndex = tasks.indexOf(displayTasks[i]);
-        this.renderTask(taskList, displayTasks[i], q.tag, originalIndex);
+      for (const task of displayTasks) {
+        this.renderTask(taskList, task, q.tag);
       }
 
       if (displayTasks.length === 0) {
@@ -1178,18 +1183,16 @@ class EisenhowerView extends ItemView {
     renderPreview(el, q);
   }
 
-  renderTask(parent, task, quadrant, index) {
+  renderTask(parent, task, quadrant) {
     const today = localDate();
-    const isOverdue =
-      quadrant === "schedule" && task.date && task.date < today && !task.done;
-    const key = `${quadrant}\u0000${task.text}`;
+    const isOverdue = task.date && task.date < today && !task.done;
+    const key = `${task.path}\u0000${task.line}`;
 
     const card = parent.createDiv({
       cls: `eisenhower-task ${task.done ? "task-done-row" : ""} ${
         isOverdue ? "task-overdue" : ""
       }`,
     });
-    card.dataset.originalIndex = index;
 
     /* Drag & Drop — desktop only; touch uses the ⋯ menu */
     if (!Platform.isMobile) {
@@ -1197,7 +1200,7 @@ class EisenhowerView extends ItemView {
       card.addEventListener("dragstart", (e) => {
         e.dataTransfer.setData(
           "text/plain",
-          JSON.stringify({ quadrant, index, text: task.text })
+          JSON.stringify({ quadrant, task })
         );
         card.classList.add("task-dragging");
       });
@@ -1212,7 +1215,7 @@ class EisenhowerView extends ItemView {
     const cb = topRow.createEl("input", { attr: { type: "checkbox" } });
     cb.checked = task.done;
     cb.addEventListener("change", async () => {
-      await this.plugin.toggleTask(quadrant, index, task.text);
+      await this.plugin.toggleTask(task, cb.checked);
       await this.render();
     });
 
@@ -1220,7 +1223,7 @@ class EisenhowerView extends ItemView {
     const textEl = topRow.createDiv({
       cls: `task-text${task.done ? " done" : ""}`,
     });
-    this.renderMarkdown(task.text, textEl);
+    this.renderMarkdown(task.text, textEl, task.path);
 
     const startEditing = () => {
       if (task.done || this.editing) return;
@@ -1239,7 +1242,7 @@ class EisenhowerView extends ItemView {
         finished = true;
         const newText = editInput.value.trim();
         if (newText && newText !== currentText) {
-          await this.plugin.updateTaskText(quadrant, index, currentText, newText);
+          await this.plugin.updateTaskText(task, newText);
         }
         this.finishEditing();
       };
@@ -1258,7 +1261,7 @@ class EisenhowerView extends ItemView {
     /* Click a link or tag to follow it; click anywhere else to edit */
     textEl.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (this.followLink(e)) return;
+      if (this.followLink(e, task.path)) return;
       startEditing();
     });
 
@@ -1278,8 +1281,8 @@ class EisenhowerView extends ItemView {
       });
     }
 
-    /* Date badge / overdue */
-    if (quadrant === "schedule" && task.date) {
+    /* Date badge / overdue — kept whichever quadrant the task sits in */
+    if (task.date) {
       const badge = topRow.createSpan({
         cls: `task-badge ${isOverdue ? "badge-overdue" : "badge-date"}`,
         attr: isOverdue ? { title: "Overdue" } : {},
@@ -1288,24 +1291,36 @@ class EisenhowerView extends ItemView {
       badge.createSpan({ text: this.formatDate(task.date) });
     }
 
-    if (quadrant === "delegate" && task.person) {
+    /* Assignee badge — any quadrant */
+    if (task.person) {
       const badge = topRow.createSpan({ cls: "task-badge badge-person" });
       setIcon(badge.createSpan({ cls: "eisenhower-icon" }), "user");
       badge.createSpan({ text: task.person });
     }
+
+    /* Source diary badge: click opens the diary note at this task's line */
+    const sourceBadge = topRow.createSpan({
+      cls: "task-source",
+      text: task.sourceDate ? task.sourceDate.slice(5) : "diary",
+      attr: { title: task.sourceDate ? `From diary ${task.sourceDate}` : "From diary" },
+    });
+    sourceBadge.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.openSource(task);
+    });
 
     const addMoveItems = (menu) => {
       for (const q of QUADRANTS) {
         if (q.tag === quadrant) continue;
         menu.addItem((item) => {
           item.setTitle(q.title).setIcon(q.lucide).onClick(() => {
-            this.promptAndMoveTask(quadrant, index, q.tag, task.text);
+            this.promptAndMoveTask(task, q.tag);
           });
         });
       }
     };
-    const deleteTask = async () => {
-      await this.plugin.removeTask(quadrant, index, task.text);
+    const removeTask = async () => {
+      await this.plugin.removeTask(task);
       await this.render();
     };
 
@@ -1321,16 +1336,19 @@ class EisenhowerView extends ItemView {
       menu.showAtMouseEvent(e);
     });
 
-    /* Delete button with confirmation (desktop, on hover) */
-    const del = topRow.createSpan({
+    /* "Delete" in diary mode = strip the quadrant tag; the line stays in the diary */
+    const removeBtn = topRow.createSpan({
       cls: "task-delete",
-      attr: { "aria-label": "Delete" },
+      attr: { "aria-label": "Remove from matrix" },
     });
-    setIcon(del, "x");
-    del.addEventListener("click", (e) => {
+    setIcon(removeBtn, "x");
+    removeBtn.addEventListener("click", (e) => {
       const menu = new Menu();
       menu.addItem((item) =>
-        item.setTitle("Delete task").setIcon("trash").onClick(deleteTask)
+        item
+          .setTitle("Remove from matrix (keep in diary)")
+          .setIcon("minus-circle")
+          .onClick(removeTask)
       );
       menu.showAtMouseEvent(e);
     });
@@ -1349,11 +1367,17 @@ class EisenhowerView extends ItemView {
           item.setTitle("Edit").setIcon("pencil").onClick(startEditing)
         );
       }
+      menu.addItem((item) =>
+        item.setTitle("Open in diary").setIcon("file-text").onClick(() => this.openSource(task))
+      );
       menu.addSeparator();
       addMoveItems(menu);
       menu.addSeparator();
       menu.addItem((item) =>
-        item.setTitle("Delete task").setIcon("trash").onClick(deleteTask)
+        item
+          .setTitle("Remove from matrix (keep in diary)")
+          .setIcon("minus-circle")
+          .onClick(removeTask)
       );
       menu.showAtMouseEvent(e);
     });
@@ -1361,7 +1385,7 @@ class EisenhowerView extends ItemView {
     /* Sub-items, rendered read-only */
     if (task.children && task.children.length && this.expanded.has(key)) {
       const childrenEl = card.createDiv({ cls: "task-children" });
-      this.renderMarkdown(dedent(task.children), childrenEl).then(() => {
+      this.renderMarkdown(dedent(task.children), childrenEl, task.path).then(() => {
         childrenEl
           .querySelectorAll("input[type=checkbox]")
           .forEach((el) => el.setAttribute("disabled", ""));
@@ -1369,10 +1393,21 @@ class EisenhowerView extends ItemView {
     }
   }
 
-  renderMarkdown(markdown, el) {
+  async openSource(task) {
+    const file = this.app.vault.getAbstractFileByPath(task.path);
+    if (!file) {
+      new Notice("Diary note not found.");
+      return;
+    }
+    const leaf = this.app.workspace.getLeaf(false);
+    await leaf.openFile(file, { eState: { line: task.line } });
+  }
+
+  renderMarkdown(markdown, el, sourcePath) {
+    const path = sourcePath || "";
     const render = MarkdownRenderer.render
-      ? MarkdownRenderer.render(this.app, markdown, el, this.sourcePath, this.mdComponent)
-      : MarkdownRenderer.renderMarkdown(markdown, el, this.sourcePath, this.mdComponent);
+      ? MarkdownRenderer.render(this.app, markdown, el, path, this.mdComponent)
+      : MarkdownRenderer.renderMarkdown(markdown, el, path, this.mdComponent);
     return Promise.resolve(render).then(() => {
       el.querySelectorAll("a.internal-link").forEach((a) => {
         a.addEventListener("mouseover", (event) => {
@@ -1382,7 +1417,7 @@ class EisenhowerView extends ItemView {
             hoverParent: this,
             targetEl: a,
             linktext: a.getAttribute("data-href") || a.getAttribute("href"),
-            sourcePath: this.sourcePath,
+            sourcePath: path,
           });
         });
       });
@@ -1390,13 +1425,13 @@ class EisenhowerView extends ItemView {
   }
 
   /* Returns true if the click landed on a link or tag and was handled */
-  followLink(e) {
+  followLink(e, sourcePath) {
     const a = e.target.closest("a");
     if (!a) return false;
     if (a.hasClass("internal-link")) {
       e.preventDefault();
       const target = a.getAttribute("data-href") || a.getAttribute("href");
-      this.app.workspace.openLinkText(target, this.sourcePath, Keymap.isModEvent(e));
+      this.app.workspace.openLinkText(target, sourcePath || "", Keymap.isModEvent(e));
       return true;
     }
     if (a.hasClass("tag")) {
@@ -1428,41 +1463,132 @@ class EisenhowerSettingTab extends PluginSettingTab {
     this.plugin = plugin;
   }
 
+  async save() {
+    await this.plugin.saveSettings();
+    this.plugin.refreshViews();
+  }
+
   display() {
     const { containerEl } = this;
     containerEl.empty();
 
-    containerEl.createEl("h2", { text: "Eisenhower Matrix — Settings" });
+    containerEl.createEl("h2", { text: "Eisenhower Matrix (Diary) — Settings" });
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text: "Tasks live in your diary notes. A to-do line joins a quadrant when it carries the quadrant tag, e.g.  - [ ] 写周报 #q1 👤 小王 📅 2026-12-30",
+    });
 
     new Setting(containerEl)
-      .setName("Data file")
-      .setDesc(
-        "Name/path of the markdown file where tasks are saved."
-      )
+      .setName("Diary folder")
+      .setDesc("Only markdown notes inside this folder are scanned for tasks.")
       .addText((text) =>
         text
-          .setPlaceholder("Eisenhower Matrix.md")
-          .setValue(this.plugin.settings.dataFile)
+          .setPlaceholder("10-个人日记")
+          .setValue(this.plugin.settings.diaryFolder)
           .onChange(async (value) => {
-            this.plugin.settings.dataFile =
-              value.trim() || DEFAULT_SETTINGS.dataFile;
-            await this.plugin.saveSettings();
-            this.plugin.refreshViews();
+            this.plugin.settings.diaryFolder = value.trim() || DEFAULT_SETTINGS.diaryFolder;
+            await this.save();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Excluded folders")
+      .setDesc("One folder path per line; skipped while scanning (templates etc.).")
+      .addTextArea((text) =>
+        text
+          .setPlaceholder("10-个人日记/模板")
+          .setValue((this.plugin.settings.excludeFolders || []).join("\n"))
+          .onChange(async (value) => {
+            this.plugin.settings.excludeFolders = value
+              .split(/\r?\n/)
+              .map((s) => s.trim())
+              .filter(Boolean);
+            await this.save();
+          })
+      );
+
+    containerEl.createEl("h3", { text: "Quadrant tags" });
+    for (const q of QUADRANTS) {
+      new Setting(containerEl)
+        .setName(`${q.num}. ${q.title} tag`)
+        .setDesc(q.subtitle)
+        .addText((text) =>
+          text
+            .setPlaceholder(DEFAULT_SETTINGS.qTags[q.tag])
+            .setValue(this.plugin.settings.qTags[q.tag])
+            .onChange(async (value) => {
+              let tag = value.trim() || DEFAULT_SETTINGS.qTags[q.tag];
+              if (!tag.startsWith("#")) tag = `#${tag}`;
+              this.plugin.settings.qTags[q.tag] = tag;
+              await this.save();
+            })
+        );
+    }
+
+    new Setting(containerEl)
+      .setName("Show completed tasks for (days)")
+      .setDesc("Completed tagged tasks appear only while their diary is within this many days. -1 hides completed tasks entirely.")
+      .addText((text) =>
+        text
+          .setPlaceholder("7")
+          .setValue(String(this.plugin.settings.doneWithinDays))
+          .onChange(async (value) => {
+            const n = parseInt(value, 10);
+            this.plugin.settings.doneWithinDays = Number.isFinite(n)
+              ? n
+              : DEFAULT_SETTINGS.doneWithinDays;
+            await this.save();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("New task heading")
+      .setDesc("When today's diary has this heading, new tasks go under it; otherwise they are appended at the end.")
+      .addText((text) =>
+        text
+          .setPlaceholder("今天要完成的事")
+          .setValue(this.plugin.settings.newTaskHeading)
+          .onChange(async (value) => {
+            this.plugin.settings.newTaskHeading = value.trim();
+            await this.save();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Daily note path")
+      .setDesc("Where new tasks go. Tokens: {{YYYY}}, {{MM}}, {{DD}}, {{YYYY-MM-DD}}. Created when missing.")
+      .addText((text) =>
+        text
+          .setPlaceholder(DEFAULT_SETTINGS.dailyNotePath)
+          .setValue(this.plugin.settings.dailyNotePath)
+          .onChange(async (value) => {
+            this.plugin.settings.dailyNotePath = value.trim() || DEFAULT_SETTINGS.dailyNotePath;
+            await this.save();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Daily template")
+      .setDesc("Optional template for a newly created daily note. Supports {{date}} and {{title}}.")
+      .addText((text) =>
+        text
+          .setPlaceholder("10-个人日记/模板/日记.md")
+          .setValue(this.plugin.settings.dailyTemplate)
+          .onChange(async (value) => {
+            this.plugin.settings.dailyTemplate = value.trim();
+            await this.save();
           })
       );
 
     new Setting(containerEl)
       .setName("Auto-complete Eliminate")
-      .setDesc(
-        "Tasks added to the Eliminate quadrant are automatically marked as done."
-      )
+      .setDesc("Tasks moved to Eliminate are checked off automatically.")
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.autoCompleteEliminate)
           .onChange(async (value) => {
             this.plugin.settings.autoCompleteEliminate = value;
-            await this.plugin.saveSettings();
-            this.plugin.refreshViews();
+            await this.save();
           })
       );
   }
@@ -1488,7 +1614,7 @@ class EisenhowerMatrixPlugin extends Plugin {
 
     this.addCommand({
       id: "add-task",
-      name: "Add task to Eisenhower Matrix",
+      name: "Add task to today's diary",
       callback: () => new QuickAddModal(this.app, this).open(),
     });
 
@@ -1499,7 +1625,7 @@ class EisenhowerMatrixPlugin extends Plugin {
       defaultMod: true,
     });
 
-    /* Live reload: the file is the source of truth */
+    /* Live reload: diary notes are the source of truth */
     this.registerEvent(this.app.vault.on("modify", (f) => this.onVaultChange(f.path)));
     this.registerEvent(this.app.vault.on("create", (f) => this.onVaultChange(f.path)));
     this.registerEvent(this.app.vault.on("delete", (f) => this.onVaultChange(f.path)));
@@ -1523,50 +1649,186 @@ class EisenhowerMatrixPlugin extends Plugin {
   onunload() {}
 
   async loadSettings() {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const saved = (await this.loadData()) || {};
+    this.settings = {
+      ...DEFAULT_SETTINGS,
+      ...saved,
+      qTags: { ...DEFAULT_SETTINGS.qTags, ...(saved.qTags || {}) },
+      excludeFolders: Array.isArray(saved.excludeFolders)
+        ? saved.excludeFolders
+        : [...DEFAULT_SETTINGS.excludeFolders],
+    };
   }
 
   async saveSettings() {
     await this.saveData(this.settings);
   }
 
-  dataPath() {
-    return normalizePath(this.settings.dataFile);
+  /* ── Scanning ── */
+
+  isDiaryPath(path) {
+    if (!path || !path.endsWith(".md")) return false;
+    const folder = normalizePath(String(this.settings.diaryFolder || "")).replace(/\/+$/, "");
+    if (folder && !(path === folder || path.startsWith(`${folder}/`))) return false;
+    const excluded = this.settings.excludeFolders || [];
+    for (const ex of excluded) {
+      const p = normalizePath(String(ex)).replace(/\/+$/, "");
+      if (p && (path === p || path.startsWith(`${p}/`))) return false;
+    }
+    return true;
   }
 
-  dataFile() {
-    const file = this.app.vault.getAbstractFileByPath(this.dataPath());
-    return file && file.extension !== undefined ? file : null;
+  diaryFiles() {
+    return this.app.vault.getMarkdownFiles().filter((f) => this.isDiaryPath(f.path));
   }
 
-  async loadData_() {
-    const file = this.dataFile();
-    if (!file) return docToData(parseDoc(skeletonMarkdown()));
-    return docToData(parseDoc(await this.app.vault.read(file)));
+  async loadMatrix() {
+    const files = this.diaryFiles();
+    const contents = await Promise.all(
+      files.map(async (f) => {
+        try {
+          return await this.app.vault.cachedRead(f);
+        } catch (err) {
+          return null;
+        }
+      })
+    );
+    const tasks = [];
+    for (let i = 0; i < files.length; i++) {
+      if (contents[i] == null) continue;
+      tasks.push(...extractTasks(contents[i], { path: files[i].path, qTags: this.settings.qTags }));
+    }
+    return buildMatrix(tasks, {
+      today: localDate(),
+      doneWithinDays: Number(this.settings.doneWithinDays),
+    });
   }
 
-  /* Atomic read-modify-write on the file's current contents.
-   * Returns false (and writes nothing) if the task acted on moved or changed. */
-  async mutate(fn) {
-    let file = this.dataFile();
-    if (!file) file = await this.app.vault.create(this.dataPath(), skeletonMarkdown());
+  /* ── Writing (single line, atomic per file) ── */
+
+  async mutateLine(target, transform) {
+    const file = this.app.vault.getAbstractFileByPath(target.path);
+    if (!(file instanceof TFile)) {
+      new Notice("Diary note not found — refreshed.");
+      this.refreshViews();
+      return null;
+    }
     let conflict = false;
+    let result = null;
     await this.app.vault.process(file, (content) => {
-      const doc = parseDoc(content);
       try {
-        fn(doc);
+        const r = replaceTaskLine(content, target, transform);
+        result = r;
+        return r.content;
       } catch (err) {
-        if (!(err instanceof ConflictError)) throw err;
-        conflict = true;
-        return content;
+        if (err instanceof ConflictError) {
+          conflict = true;
+          return content;
+        }
+        throw err;
       }
-      return serializeDoc(doc);
     });
     if (conflict) {
-      new Notice("Eisenhower Matrix changed — refreshed.");
+      new Notice("Diary task changed — refreshed.");
       this.refreshViews();
+      return null;
     }
-    return !conflict;
+    return result;
+  }
+
+  toggleTask(task, done) {
+    return this.mutateLine(task, (raw) => lineSetDone(raw, done));
+  }
+
+  updateTaskText(task, newText) {
+    return this.mutateLine(task, (raw) => lineSetText(raw, newText, this.settings.qTags));
+  }
+
+  /* "Delete" in diary mode: strip the quadrant tag, keep the line in the diary */
+  removeTask(task) {
+    return this.mutateLine(task, (raw) => lineClearQuadrant(raw, this.settings.qTags));
+  }
+
+  moveTask(task, toQuadrant, meta) {
+    const qTags = this.settings.qTags;
+    const autoComplete = this.settings.autoCompleteEliminate;
+    return this.mutateLine(task, (raw) => {
+      const t = parseTaskLine(raw, qTags);
+      if (!t) return raw;
+      const from = t.q;
+      if (toQuadrant === "eliminate" && autoComplete) t.done = true;
+      if (from === "eliminate" && toQuadrant !== "eliminate" && autoComplete) t.done = false;
+      t.q = toQuadrant;
+      /* Due date and assignee are facts: they stay when the task changes quadrant */
+      if (meta && meta.date) t.date = meta.date;
+      if (meta && meta.person) t.person = meta.person;
+      return formatTaskLine(t, qTags);
+    });
+  }
+
+  /* New tasks land in today's diary (created from template when missing) */
+  async addTask(quadrant, text, done, meta = {}) {
+    const today = localDate();
+    const qTags = this.settings.qTags;
+    const line = formatTaskLine(
+      {
+        text,
+        done: !!done,
+        q: quadrant,
+        date: meta.date || null,
+        person: meta.person || null,
+      },
+      qTags
+    );
+    const path = normalizePath(expandDate(this.settings.dailyNotePath, today));
+    const file = this.app.vault.getAbstractFileByPath(path);
+
+    if (!(file instanceof TFile)) {
+      const dir = path.split("/").slice(0, -1).join("/");
+      await this.ensureFolder(dir);
+      let content = "";
+      if (this.settings.dailyTemplate) {
+        const tpl = this.app.vault.getAbstractFileByPath(
+          normalizePath(this.settings.dailyTemplate)
+        );
+        if (tpl instanceof TFile) {
+          try {
+            const tplText = await this.app.vault.read(tpl);
+            content = renderTemplate(tplText, {
+              date: today,
+              title: path.split("/").pop().replace(/\.md$/, ""),
+            });
+          } catch (err) {
+            content = "";
+          }
+        }
+      }
+      if (!content) content = `# ${today}\n`;
+      content = insertTaskIntoSection(content, this.settings.newTaskHeading, line);
+      await this.app.vault.create(path, content);
+      return path;
+    }
+
+    await this.app.vault.process(file, (content) =>
+      insertTaskIntoSection(content, this.settings.newTaskHeading, line)
+    );
+    return path;
+  }
+
+  async ensureFolder(dir) {
+    if (!dir) return;
+    const parts = dir.split("/");
+    let cur = "";
+    for (const p of parts) {
+      cur = cur ? `${cur}/${p}` : p;
+      if (!this.app.vault.getAbstractFileByPath(cur)) {
+        try {
+          await this.app.vault.createFolder(cur);
+        } catch (err) {
+          /* already exists */
+        }
+      }
+    }
   }
 
   refreshViews() {
@@ -1576,44 +1838,41 @@ class EisenhowerMatrixPlugin extends Plugin {
   }
 
   onVaultChange(path, oldPath) {
-    const target = this.dataPath();
-    if (path === target || oldPath === target) this.refreshViews();
-  }
-
-  addTask(quadrant, text, done, meta) {
-    return this.mutate((doc) =>
-      ops.add(doc, quadrant, { text, done, date: meta.date, person: meta.person })
-    );
-  }
-
-  removeTask(quadrant, index, expectText) {
-    return this.mutate((doc) => ops.remove(doc, quadrant, index, expectText));
-  }
-
-  toggleTask(quadrant, index, expectText) {
-    return this.mutate((doc) => ops.toggle(doc, quadrant, index, expectText));
-  }
-
-  updateTaskText(quadrant, index, expectText, newText) {
-    return this.mutate((doc) =>
-      ops.updateText(doc, quadrant, index, expectText, newText)
-    );
-  }
-
-  reorderTask(quadrant, fromIndex, toIndex, expectText) {
-    return this.mutate((doc) =>
-      ops.reorder(doc, quadrant, fromIndex, toIndex, expectText)
-    );
-  }
-
-  moveTask(fromQuadrant, index, toQuadrant, expectText, meta) {
-    return this.mutate((doc) =>
-      ops.move(doc, fromQuadrant, index, toQuadrant, expectText, meta, this.settings)
-    );
+    if (this.isDiaryPath(path) || (oldPath && this.isDiaryPath(oldPath))) {
+      this.refreshViews();
+    }
   }
 }
 
 /* Exposed for tests */
-EisenhowerMatrixPlugin.model = { parseDoc, serializeDoc, docToData, skeletonMarkdown, ops, ConflictError };
+EisenhowerMatrixPlugin.model = {
+  DEFAULT_SETTINGS,
+  QUADRANTS,
+  TASK_LINE,
+  ConflictError,
+  localDate,
+  diffDays,
+  dedent,
+  escapeRegExp,
+  normalizeSpaces,
+  stripQuadrantTag,
+  parseTaskBody,
+  parseTaskLine,
+  formatTaskLine,
+  lineSetDone,
+  lineSetQuadrant,
+  lineClearQuadrant,
+  lineSetText,
+  lineSetDate,
+  lineSetPerson,
+  dayFromPath,
+  extractTasks,
+  buildMatrix,
+  replaceTaskLine,
+  insertTaskIntoSection,
+  expandDate,
+  renderTemplate,
+  getQuadrant,
+};
 
 module.exports = EisenhowerMatrixPlugin;
