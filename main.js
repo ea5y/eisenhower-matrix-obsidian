@@ -29,7 +29,6 @@ const {
 } = require("obsidian");
 
 const VIEW_TYPE = "eisenhower-matrix-view";
-const UNCLASSIFIED_BOARD = "__none__";
 
 const DEFAULT_SETTINGS = {
   diaryFolder: "10-个人日记",
@@ -953,7 +952,7 @@ class EisenhowerView extends ItemView {
     this.isUrgent = false;
     this.isImportant = false;
     this.hideCompleted = false;
-    this.boardFilter = null;
+    this.boardFilters = [];
     /* UI state that survives re-renders (live reload) */
     this.draft = { text: "", date: "", person: "", board: "" };
     this.expanded = new Set();
@@ -1114,21 +1113,6 @@ class EisenhowerView extends ItemView {
       });
     }
 
-    this.boardSelect = null;
-    if (boards.length) {
-      this.boardSelect = inputRow.createEl("select", {
-        cls: "eisenhower-board-select",
-        attr: { "aria-label": "板块" },
-      });
-      for (const b of boards) {
-        this.boardSelect.createEl("option", { text: b, value: b });
-      }
-      this.boardSelect.value = this.draft.board;
-      this.boardSelect.addEventListener("change", () => {
-        this.draft.board = this.boardSelect.value;
-      });
-    }
-
     const addBtn = inputRow.createEl("button", {
       text: "添加",
       cls: "eisenhower-add-btn",
@@ -1173,6 +1157,22 @@ class EisenhowerView extends ItemView {
       this.updatePreview(previewEl);
       this.updateExtras();
     });
+
+    /* Board picker sits on the second row, to the right of the toggles */
+    this.boardSelect = null;
+    if (boards.length) {
+      this.boardSelect = toggleRow.createEl("select", {
+        cls: "eisenhower-board-select",
+        attr: { "aria-label": "板块", title: "新任务归属板块" },
+      });
+      for (const b of boards) {
+        this.boardSelect.createEl("option", { text: b, value: b });
+      }
+      this.boardSelect.value = this.draft.board;
+      this.boardSelect.addEventListener("change", () => {
+        this.draft.board = this.boardSelect.value;
+      });
+    }
 
     const previewEl = toggleRow.createSpan({ cls: "eisenhower-preview" });
     this.updatePreview(previewEl);
@@ -1257,43 +1257,57 @@ class EisenhowerView extends ItemView {
       });
     }
 
-    /* ── Board filter chips ── */
+    /* ── Board filter chips: multi-select, none selected = all ── */
     const extraBoards = [];
-    let hasUnclassified = false;
     for (const q of QUADRANTS) {
       for (const t of data[q.tag] || []) {
-        if (!t.board) hasUnclassified = true;
-        else if (!boards.includes(t.board) && !extraBoards.includes(t.board)) {
+        if (t.board && !boards.includes(t.board) && !extraBoards.includes(t.board)) {
           extraBoards.push(t.board);
         }
       }
     }
-    if (boards.length || extraBoards.length || hasUnclassified) {
-      const chipDefs = [{ value: null, label: "全部" }];
-      for (const b of boards) chipDefs.push({ value: b, label: b });
-      for (const b of extraBoards) chipDefs.push({ value: b, label: b });
-      if (hasUnclassified) chipDefs.push({ value: UNCLASSIFIED_BOARD, label: "未分类" });
-      if (
-        this.boardFilter !== null &&
-        !chipDefs.some((c) => c.value === this.boardFilter)
-      ) {
-        this.boardFilter = null;
-      }
+    const filterBoards = [...boards, ...extraBoards];
+    this.boardFilters = (this.boardFilters || []).filter((b) => filterBoards.includes(b));
+    if (filterBoards.length) {
       const filterRow = wrap.createDiv({ cls: "eisenhower-board-filters" });
-      for (const c of chipDefs) {
+      filterRow.createSpan({
+        cls: "eisenhower-board-filter-label",
+        text: "板块筛选",
+        attr: { title: "可多选；不选任何板块时显示全部" },
+      });
+      for (const b of filterBoards) {
+        const active = this.boardFilters.includes(b);
         const chip = filterRow.createEl("button", {
-          cls: `eisenhower-board-filter${
-            this.boardFilter === c.value ? " is-active" : ""
-          }`,
-          text: c.label,
+          cls: `eisenhower-board-filter${active ? " is-active" : ""}`,
+          text: b,
+          attr: { type: "button", "aria-pressed": active ? "true" : "false" },
         });
         chip.addEventListener("click", () => {
-          this.boardFilter = c.value;
+          const i = this.boardFilters.indexOf(b);
+          if (i >= 0) this.boardFilters.splice(i, 1);
+          else this.boardFilters.push(b);
+          /* Exactly one board selected: make it the default target for new tasks */
+          if (this.boardFilters.length === 1 && boards.includes(this.boardFilters[0])) {
+            this.draft.board = this.boardFilters[0];
+          }
           this.render();
         });
       }
+      if (this.boardFilters.length) {
+        const clearBtn = filterRow.createEl("button", {
+          cls: "eisenhower-board-filter-clear",
+          text: "清空",
+          attr: { type: "button", title: "取消筛选，显示全部" },
+        });
+        clearBtn.addEventListener("click", () => {
+          this.boardFilters = [];
+          this.render();
+        });
+      } else {
+        filterRow.createSpan({ cls: "eisenhower-board-filter-state", text: "全部" });
+      }
     } else {
-      this.boardFilter = null;
+      this.boardFilters = [];
     }
 
     /* ── Matrix: axes outside, four equal cells forming a cross ── */
@@ -1310,10 +1324,8 @@ class EisenhowerView extends ItemView {
 
       /* Quadrant data (board filter applied) */
       let tasks = data[q.tag] || [];
-      if (this.boardFilter === UNCLASSIFIED_BOARD) {
-        tasks = tasks.filter((t) => !t.board);
-      } else if (this.boardFilter) {
-        tasks = tasks.filter((t) => t.board === this.boardFilter);
+      if (this.boardFilters.length) {
+        tasks = tasks.filter((t) => t.board && this.boardFilters.includes(t.board));
       }
       const pending = tasks.filter((t) => !t.done).length;
 

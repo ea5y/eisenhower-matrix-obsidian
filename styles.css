@@ -114,6 +114,11 @@
   flex-wrap: wrap;
 }
 
+.eisenhower-toggle-row .eisenhower-board-select {
+  height: 28px;
+  margin-left: 2px;
+}
+
 /* ─── Toggle switches ─────────────────────────────────────── */
 
 .eisenhower-toggle {
@@ -931,8 +936,44 @@
 .eisenhower-board-filters {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   margin: 0 0 10px;
+}
+
+.eisenhower-board-filter-label {
+  font-size: 0.78em;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-right: 2px;
+  user-select: none;
+}
+
+.eisenhower-board-filter-state {
+  font-size: 0.75em;
+  color: var(--text-faint);
+  margin-left: 2px;
+  user-select: none;
+}
+
+.eisenhower-board-filter-clear {
+  font-size: 0.75em;
+  line-height: 1.5;
+  height: auto;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.eisenhower-board-filter-clear:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
 }
 
 .eisenhower-board-filter {
