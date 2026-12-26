@@ -114,9 +114,85 @@
   flex-wrap: wrap;
 }
 
-.eisenhower-toggle-row .eisenhower-board-select {
+/* Board picker pill (second row, right of 紧急 / 重要) */
+.eisenhower-board-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: 28px;
-  margin-left: 2px;
+  max-width: 190px;
+  padding: 0 7px 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font-size: 0.82em;
+  line-height: 1;
+  box-shadow: none;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.eisenhower-board-picker:hover {
+  background: var(--background-modifier-hover);
+  border-color: var(--background-modifier-border-hover, var(--background-modifier-border));
+}
+
+.eisenhower-board-picker:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+.eisenhower-board-picker-prefix {
+  color: var(--text-muted);
+  font-size: 0.92em;
+  flex-shrink: 0;
+}
+
+.eisenhower-board-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-faint);
+}
+
+.eisenhower-board-dot.board-tone-0 {
+  background: var(--color-blue);
+}
+.eisenhower-board-dot.board-tone-1 {
+  background: var(--color-purple);
+}
+.eisenhower-board-dot.board-tone-2 {
+  background: var(--color-green);
+}
+.eisenhower-board-dot.board-tone-3 {
+  background: var(--color-orange);
+}
+.eisenhower-board-dot.board-tone-4 {
+  background: var(--color-cyan);
+}
+.eisenhower-board-dot.board-tone-5 {
+  background: var(--color-pink);
+}
+
+.eisenhower-board-picker-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.eisenhower-board-picker-chevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.eisenhower-board-picker-chevron svg {
+  width: 13px;
+  height: 13px;
 }
 
 /* ─── Toggle switches ─────────────────────────────────────── */

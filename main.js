@@ -1158,19 +1158,49 @@ class EisenhowerView extends ItemView {
       this.updateExtras();
     });
 
-    /* Board picker sits on the second row, to the right of the toggles */
-    this.boardSelect = null;
+    /* Board picker: a themed pill on the second row (right of the toggles)
+     * that opens a menu, instead of a raw native <select>. */
+    this.boardPicker = null;
     if (boards.length) {
-      this.boardSelect = toggleRow.createEl("select", {
-        cls: "eisenhower-board-select",
-        attr: { "aria-label": "板块", title: "新任务归属板块" },
+      const picker = toggleRow.createEl("button", {
+        cls: "eisenhower-board-picker",
+        attr: {
+          type: "button",
+          "aria-label": "新任务归属板块",
+          "aria-haspopup": "menu",
+          title: "选择新任务归属的板块",
+        },
       });
-      for (const b of boards) {
-        this.boardSelect.createEl("option", { text: b, value: b });
-      }
-      this.boardSelect.value = this.draft.board;
-      this.boardSelect.addEventListener("change", () => {
-        this.draft.board = this.boardSelect.value;
+      this.boardPicker = picker;
+      const renderPicker = () => {
+        const cur = boards.includes(this.draft.board) ? this.draft.board : boards[0] || "";
+        const idx = boards.indexOf(cur);
+        picker.empty();
+        picker.createSpan({ cls: "eisenhower-board-picker-prefix", text: "板块" });
+        picker.createSpan({
+          cls: `eisenhower-board-dot board-tone-${idx >= 0 ? idx % 6 : "other"}`,
+        });
+        picker.createSpan({ cls: "eisenhower-board-picker-label", text: cur });
+        const chevron = picker.createSpan({ cls: "eisenhower-board-picker-chevron" });
+        setIcon(chevron, "chevron-down");
+      };
+      renderPicker();
+      picker.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const menu = new Menu();
+        boards.forEach((b) => {
+          menu.addItem((item) => {
+            item.setTitle(b);
+            item.setChecked(b === this.draft.board);
+            item.onClick(() => {
+              this.draft.board = b;
+              renderPicker();
+              if (this.boardPicker) this.boardPicker.focus();
+            });
+          });
+        });
+        const rect = picker.getBoundingClientRect();
+        menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
       });
     }
 
@@ -1196,7 +1226,7 @@ class EisenhowerView extends ItemView {
       const quadrant = getQuadrant(this.isUrgent, this.isImportant);
 
       const meta = {};
-      if (this.boardSelect && this.boardSelect.value) meta.board = this.boardSelect.value;
+      if (this.draft.board && boards.includes(this.draft.board)) meta.board = this.draft.board;
 
       if (quadrant === "schedule") {
         const date = this.dateInput.value;
