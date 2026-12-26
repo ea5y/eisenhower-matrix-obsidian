@@ -1009,30 +1009,43 @@
   margin-top: 8px;
 }
 
+/* Board filter: a quiet track bar holding the label and board chips.
+ * Track radius matches the input card above (.eisenhower-input-area: 10px). */
 .eisenhower-board-filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   margin: 0 0 10px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
 }
 
 .eisenhower-board-filter-label {
-  font-size: 0.78em;
-  font-weight: 600;
+  font-size: 0.76em;
+  font-weight: 500;
+  line-height: 1.5;
   color: var(--text-muted);
+  padding: 0 10px 0 8px;
   margin-right: 2px;
+  border-right: 1px solid var(--background-modifier-border);
   user-select: none;
+  white-space: nowrap;
 }
 
 .eisenhower-board-filter-state {
+  margin-left: auto;
   font-size: 0.75em;
   color: var(--text-faint);
-  margin-left: 2px;
+  padding: 0 8px;
   user-select: none;
+  white-space: nowrap;
 }
 
 .eisenhower-board-filter-clear {
+  margin-left: auto;
   font-size: 0.75em;
   line-height: 1.5;
   height: auto;
@@ -1045,6 +1058,7 @@
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
+  white-space: nowrap;
 }
 
 .eisenhower-board-filter-clear:hover {
@@ -1053,27 +1067,42 @@
 }
 
 .eisenhower-board-filter {
-  font-size: 0.78em;
-  line-height: 1.5;
-  height: auto;
-  padding: 2px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8em;
+  line-height: 1;
+  height: 26px;
+  padding: 0 10px;
   border-radius: 999px;
-  border: 1px solid var(--background-modifier-border);
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
   box-shadow: none;
   cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.eisenhower-board-filter .eisenhower-board-dot {
+  opacity: 0.55;
+  transition: opacity 0.12s ease;
 }
 
 .eisenhower-board-filter:hover {
-  background: var(--background-modifier-hover);
+  background: var(--background-primary);
   color: var(--text-normal);
 }
 
 .eisenhower-board-filter.is-active {
-  background: var(--interactive-accent);
-  border-color: var(--interactive-accent);
-  color: var(--text-on-accent);
+  background: var(--background-primary);
+  border-color: var(--background-modifier-border);
+  color: var(--text-normal);
+  font-weight: 500;
+}
+
+.eisenhower-board-filter.is-active .eisenhower-board-dot,
+.eisenhower-board-filter:hover .eisenhower-board-dot {
+  opacity: 1;
 }
 
 .task-top-row .task-board {

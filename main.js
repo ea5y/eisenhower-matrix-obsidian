@@ -1307,11 +1307,15 @@ class EisenhowerView extends ItemView {
       });
       for (const b of filterBoards) {
         const active = this.boardFilters.includes(b);
+        const idx = boards.indexOf(b);
         const chip = filterRow.createEl("button", {
           cls: `eisenhower-board-filter${active ? " is-active" : ""}`,
-          text: b,
           attr: { type: "button", "aria-pressed": active ? "true" : "false" },
         });
+        chip.createSpan({
+          cls: `eisenhower-board-dot ${idx >= 0 ? `board-tone-${idx % 6}` : "board-tone-other"}`,
+        });
+        chip.createSpan({ cls: "eisenhower-board-filter-text", text: b });
         chip.addEventListener("click", () => {
           const i = this.boardFilters.indexOf(b);
           if (i >= 0) this.boardFilters.splice(i, 1);
