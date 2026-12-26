@@ -240,8 +240,11 @@ function lineClearQuadrant(raw, qTags) {
  * (it is dropped, not completed). Due date and assignee stay as facts. */
 function moveTaskLine(raw, toQuadrant, { qTags, date = null, person = null } = {}) {
   return mutateTaskLine(raw, qTags, (t) => {
+    const wasEliminate = t.q === "eliminate";
     t.q = toQuadrant;
-    if (toQuadrant === "eliminate") t.done = false;
+    /* Eliminate is never "done": entering or leaving it clears any tick
+     * (including [x] #q4 lines left over from v0.2) */
+    if (toQuadrant === "eliminate" || wasEliminate) t.done = false;
     if (date) t.date = date;
     if (person) t.person = person;
   });

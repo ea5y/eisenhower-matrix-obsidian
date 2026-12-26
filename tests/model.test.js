@@ -100,6 +100,11 @@ test("moveTaskLine: eliminate clears the tick (dropped is not completed)", () =>
     m.moveTaskLine("- [ ] 想想再说 #q4", "schedule", { qTags: QT, date: "2027-01-05" }),
     "- [ ] 想想再说 #q2 📅 2027-01-05"
   );
+  // legacy v0.2 lines: [x] #q4 was auto-ticked by the old plugin
+  assert.equal(
+    m.moveTaskLine("- [x] 测试一下新版四象限 #q4", "do", { qTags: QT }),
+    "- [ ] 测试一下新版四象限 #q1"
+  );
 });
 
 test("buildMatrix: Eliminate keeps dropped tasks regardless of done window", () => {
