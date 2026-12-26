@@ -43,7 +43,6 @@ const DEFAULT_SETTINGS = {
   newTaskHeading: "今天要完成的事",
   dailyNotePath: "10-个人日记/{{YYYY}}/{{YYYY-MM-DD}}.md",
   dailyTemplate: "",
-  autoCompleteEliminate: true,
 };
 
 const QUADRANTS = [
@@ -236,6 +235,18 @@ function lineClearQuadrant(raw, qTags) {
   });
 }
 
+/* Move a task to another quadrant. Quadrant is a judgement, done is a fact:
+ * moving never ticks a task off, and putting one in Eliminate clears any tick
+ * (it is dropped, not completed). Due date and assignee stay as facts. */
+function moveTaskLine(raw, toQuadrant, { qTags, date = null, person = null } = {}) {
+  return mutateTaskLine(raw, qTags, (t) => {
+    t.q = toQuadrant;
+    if (toQuadrant === "eliminate") t.done = false;
+    if (date) t.date = date;
+    if (person) t.person = person;
+  });
+}
+
 function lineSetText(raw, text, qTags) {
   return mutateTaskLine(raw, qTags, (t) => {
     t.text = text;
@@ -303,7 +314,7 @@ function buildMatrix(tasks, { today = localDate(), doneWithinDays = DEFAULT_SETT
   const data = { do: [], schedule: [], delegate: [], eliminate: [] };
   for (const t of tasks || []) {
     if (!t.q || !data[t.q]) continue;
-    if (t.done) {
+    if (t.done && t.q !== "eliminate") {
       if (doneWithinDays < 0) continue;
       if (!t.sourceDate || !today) continue;
       if (diffDays(t.sourceDate, today) > doneWithinDays) continue;
@@ -723,9 +734,7 @@ class QuickAddModal extends Modal {
         if (!person) return showError("请填写负责人姓名。", personInput);
         meta.person = person;
       }
-      const done =
-        this.plugin.settings.autoCompleteEliminate && quadrant === "eliminate";
-      await this.plugin.addTask(quadrant, text, done, meta);
+      await this.plugin.addTask(quadrant, text, false, meta);
       const q = QUADRANTS.find((x) => x.tag === quadrant);
       new Notice(`已添加到「${q.title}」— 今天的日记`);
       this.close();
@@ -1035,14 +1044,11 @@ class EisenhowerView extends ItemView {
         meta.person = person;
       }
 
-      const done =
-        this.plugin.settings.autoCompleteEliminate && quadrant === "eliminate";
-
       this.draft = { text: "", date: "", person: "" };
       input.value = "";
       this.dateInput.value = "";
       this.delegateInput.value = "";
-      await this.plugin.addTask(quadrant, text, done, meta);
+      await this.plugin.addTask(quadrant, text, false, meta);
       await this.render();
       if (this.inputEl) this.inputEl.focus();
     };
@@ -1078,10 +1084,11 @@ class EisenhowerView extends ItemView {
       const tasks = data[q.tag] || [];
       const pending = tasks.filter((t) => !t.done).length;
 
-      /* Filter display (hide completed) */
-      const displayTasks = this.hideCompleted
-        ? tasks.filter((t) => !t.done)
-        : tasks;
+      /* Filter display (hide completed) — Eliminate has no "completed" state */
+      const displayTasks =
+        this.hideCompleted && q.tag !== "eliminate"
+          ? tasks.filter((t) => !t.done)
+          : tasks;
 
       /* Drag & Drop — cross-quadrant only; order follows due date */
       quadrantEl.addEventListener("dragover", (e) => {
@@ -1120,8 +1127,16 @@ class EisenhowerView extends ItemView {
       titleEl.createSpan({ cls: "quadrant-name", text: q.title });
       titleEl.createSpan({
         cls: "quadrant-counter",
-        text: `${pending}/${tasks.length}`,
-        attr: { title: `${pending} 条未完成 / 共 ${tasks.length} 条` },
+        text:
+          q.tag === "eliminate"
+            ? `已舍弃 ${tasks.length}`
+            : `${pending}/${tasks.length}`,
+        attr: {
+          title:
+            q.tag === "eliminate"
+              ? `已舍弃 ${tasks.length} 条`
+              : `${pending} 条未完成 / 共 ${tasks.length} 条`,
+        },
       });
       quadrantEl.createDiv({ cls: "quadrant-axes", text: q.axes });
 
@@ -1135,9 +1150,11 @@ class EisenhowerView extends ItemView {
         taskList.createDiv({
           cls: "quadrant-empty",
           text:
-            this.hideCompleted && tasks.length > 0
-              ? `已隐藏 ${tasks.length} 条已完成`
-              : "暂无任务",
+            q.tag === "eliminate"
+              ? "没有已舍弃的任务"
+              : this.hideCompleted && tasks.length > 0
+                ? `已隐藏 ${tasks.length} 条已完成`
+                : "暂无任务",
         });
       }
     }
@@ -1185,13 +1202,14 @@ class EisenhowerView extends ItemView {
 
   renderTask(parent, task, quadrant) {
     const today = localDate();
-    const isOverdue = task.date && task.date < today && !task.done;
+    const isDropped = quadrant === "eliminate";
+    const isOverdue = !isDropped && task.date && task.date < today && !task.done;
     const key = `${task.path}\u0000${task.line}`;
 
     const card = parent.createDiv({
-      cls: `eisenhower-task ${task.done ? "task-done-row" : ""} ${
-        isOverdue ? "task-overdue" : ""
-      }`,
+      cls: `eisenhower-task ${
+        isDropped ? "task-dropped" : task.done ? "task-done-row" : ""
+      } ${isOverdue ? "task-overdue" : ""}`,
     });
 
     /* Drag & Drop — desktop only; touch uses the ⋯ menu */
@@ -1212,21 +1230,33 @@ class EisenhowerView extends ItemView {
 
     const topRow = card.createDiv({ cls: "task-top-row" });
 
-    const cb = topRow.createEl("input", { attr: { type: "checkbox" } });
-    cb.checked = task.done;
-    cb.addEventListener("change", async () => {
-      await this.plugin.toggleTask(task, cb.checked);
-      await this.render();
-    });
+    /* Dropped tasks have no checkbox: dropped is not the same as completed.
+     * Drag the card back to another quadrant to make it pending again. */
+    if (isDropped) {
+      const mark = topRow.createSpan({
+        cls: "task-dropped-mark",
+        attr: { "aria-label": "已舍弃", title: "已舍弃（拖回其他象限可恢复）" },
+      });
+      setIcon(mark, "ban");
+    } else {
+      const cb = topRow.createEl("input", { attr: { type: "checkbox" } });
+      cb.checked = task.done;
+      cb.addEventListener("change", async () => {
+        await this.plugin.toggleTask(task, cb.checked);
+        await this.render();
+      });
+    }
 
     /* Task text, rendered as Obsidian markdown (links, tags) */
     const textEl = topRow.createDiv({
-      cls: `task-text${task.done ? " done" : ""}`,
+      cls: `task-text${task.done && !isDropped ? " done" : ""}${
+        isDropped ? " dropped" : ""
+      }`,
     });
     this.renderMarkdown(task.text, textEl, task.path);
 
     const startEditing = () => {
-      if (task.done || this.editing) return;
+      if ((task.done && !isDropped) || this.editing) return;
       this.editing = true;
       const currentText = task.text;
       const editInput = document.createElement("input");
@@ -1279,6 +1309,10 @@ class EisenhowerView extends ItemView {
         else this.expanded.add(key);
         this.render();
       });
+    }
+
+    if (isDropped) {
+      topRow.createSpan({ cls: "task-badge badge-dropped", text: "已舍弃" });
     }
 
     /* Date badge / overdue — kept whichever quadrant the task sits in */
@@ -1576,17 +1610,6 @@ class EisenhowerSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
-      .setName("移入「舍弃」时自动完成")
-      .setDesc("任务移到「舍弃」象限时自动勾选完成。")
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.autoCompleteEliminate)
-          .onChange(async (value) => {
-            this.plugin.settings.autoCompleteEliminate = value;
-            await this.save();
-          })
-      );
   }
 }
 
@@ -1654,6 +1677,8 @@ class EisenhowerMatrixPlugin extends Plugin {
         ? saved.excludeFolders
         : [...DEFAULT_SETTINGS.excludeFolders],
     };
+    /* v0.2 and earlier had an optional auto-complete on Eliminate */
+    delete this.settings.autoCompleteEliminate;
   }
 
   async saveSettings() {
@@ -1745,21 +1770,15 @@ class EisenhowerMatrixPlugin extends Plugin {
     return this.mutateLine(task, (raw) => lineClearQuadrant(raw, this.settings.qTags));
   }
 
-  moveTask(task, toQuadrant, meta) {
+  moveTask(task, toQuadrant, meta = {}) {
     const qTags = this.settings.qTags;
-    const autoComplete = this.settings.autoCompleteEliminate;
-    return this.mutateLine(task, (raw) => {
-      const t = parseTaskLine(raw, qTags);
-      if (!t) return raw;
-      const from = t.q;
-      if (toQuadrant === "eliminate" && autoComplete) t.done = true;
-      if (from === "eliminate" && toQuadrant !== "eliminate" && autoComplete) t.done = false;
-      t.q = toQuadrant;
-      /* Due date and assignee are facts: they stay when the task changes quadrant */
-      if (meta && meta.date) t.date = meta.date;
-      if (meta && meta.person) t.person = meta.person;
-      return formatTaskLine(t, qTags);
-    });
+    return this.mutateLine(task, (raw) =>
+      moveTaskLine(raw, toQuadrant, {
+        qTags,
+        date: meta && meta.date,
+        person: meta && meta.person,
+      })
+    );
   }
 
   /* New tasks land in today's diary (created from template when missing) */
@@ -1858,6 +1877,7 @@ EisenhowerMatrixPlugin.model = {
   lineSetDone,
   lineSetQuadrant,
   lineClearQuadrant,
+  moveTaskLine,
   lineSetText,
   lineSetDate,
   lineSetPerson,

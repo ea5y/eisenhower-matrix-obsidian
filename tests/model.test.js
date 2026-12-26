@@ -78,6 +78,45 @@ test("lineSetQuadrant: swaps only the tag, keeps text/date/person/links", () => 
   );
 });
 
+test("moveTaskLine: moves across quadrants without ticking anything off", () => {
+  const line = "- [ ] 看房 [[看房笔记]] #q2 👤 小王 📅 2026-12-31";
+  assert.equal(
+    m.moveTaskLine(line, "do", { qTags: QT }),
+    "- [ ] 看房 [[看房笔记]] #q1 👤 小王 📅 2026-12-31"
+  );
+  assert.equal(
+    m.moveTaskLine("- [x] 做完的事 #q1", "delegate", { qTags: QT, person: "阿 May" }),
+    "- [x] 做完的事 #q3 👤 阿 May"
+  );
+});
+
+test("moveTaskLine: eliminate clears the tick (dropped is not completed)", () => {
+  assert.equal(
+    m.moveTaskLine("- [x] 不做了 #q1 📅 2026-12-30", "eliminate", { qTags: QT }),
+    "- [ ] 不做了 #q4 📅 2026-12-30"
+  );
+  // moving back out leaves it pending, nothing was completed in between
+  assert.equal(
+    m.moveTaskLine("- [ ] 想想再说 #q4", "schedule", { qTags: QT, date: "2027-01-05" }),
+    "- [ ] 想想再说 #q2 📅 2027-01-05"
+  );
+});
+
+test("buildMatrix: Eliminate keeps dropped tasks regardless of done window", () => {
+  const tasks = [
+    m.parseTaskLine("- [ ] 最近舍弃 #q4", QT),
+    m.parseTaskLine("- [x] 很久以前遗留的舍弃 #q4", QT),
+    m.parseTaskLine("- [x] 很久以前完成 #q1", QT),
+  ];
+  for (const t of tasks) {
+    t.sourceDate = "2026-11-01";
+    t.path = "10-个人日记/2026/2026-11-01.md";
+  }
+  const data = m.buildMatrix(tasks, { today: "2026-12-26", doneWithinDays: 7 });
+  assert.deepEqual(data.eliminate.map((t) => t.text), ["最近舍弃", "很久以前遗留的舍弃"]);
+  assert.deepEqual(data.do, []);
+});
+
 test("lineSetText: new text, tag/assignee/date preserved", () => {
   const line = "- [ ] 旧文案 #q2 👤 小王 📅 2026-12-30";
   assert.equal(

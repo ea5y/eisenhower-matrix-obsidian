@@ -879,3 +879,33 @@
     order: 4;
   }
 }
+
+/* ─── Dropped tasks (Eliminate): not completed, just decided not to do ─── */
+
+.task-dropped {
+  opacity: 0.55;
+}
+
+.task-dropped:hover {
+  opacity: 0.75;
+}
+
+.task-top-row .task-dropped-mark {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.task-top-row .task-text.dropped {
+  text-decoration: line-through;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.badge-dropped {
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+  text-decoration: none;
+}
