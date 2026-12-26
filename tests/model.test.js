@@ -287,6 +287,49 @@ test("replaceTaskLine: no-op transform leaves content byte-identical", () => {
   assert.equal(r.content, content);
 });
 
+test("deleteTaskLine: removes the task line and its indented sub-items only", () => {
+  const content = [
+    "# 2026-12-26",
+    "",
+    "## 今天要完成的事",
+    "- [ ] 保留 #q2",
+    "- [ ] 删掉我 #q1",
+    "  - 子项一",
+    "  - 子项二",
+    "- [ ] 也保留 #q2",
+    "",
+  ].join("\n");
+  const r = m.deleteTaskLine(content, { line: 4, raw: "- [ ] 删掉我 #q1" });
+  assert.equal(r.changed, true);
+  assert.equal(
+    r.content,
+    [
+      "# 2026-12-26",
+      "",
+      "## 今天要完成的事",
+      "- [ ] 保留 #q2",
+      "- [ ] 也保留 #q2",
+      "",
+    ].join("\n")
+  );
+});
+
+test("deleteTaskLine: keeps CRLF and does not leave a doubled blank line", () => {
+  const content = "# 日记\r\n\r\n- [ ] 删掉 #q3\r\n\r\n## 下一段\r\n正文\r\n";
+  const r = m.deleteTaskLine(content, { line: 2, raw: "- [ ] 删掉 #q3" });
+  assert.equal(r.content, "# 日记\r\n\r\n## 下一段\r\n正文\r\n");
+});
+
+test("deleteTaskLine: conflict on missing or ambiguous line, nothing written", () => {
+  const content = "- [ ] a #q1\n- [ ] b #q2\n";
+  assert.throws(
+    () => m.deleteTaskLine(content, { line: 0, raw: "- [ ] 不存在 #q1" }),
+    m.ConflictError
+  );
+  const dup = "- [ ] same #q1\n- [ ] same #q1\n";
+  assert.throws(() => m.deleteTaskLine(dup, { line: 5, raw: "- [ ] same #q1" }), m.ConflictError);
+});
+
 test("insertTaskIntoSection: appends under the heading after its last task", () => {
   const content = [
     "# 2026-12-26",

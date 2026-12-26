@@ -342,25 +342,48 @@ function buildMatrix(tasks, { today = localDate(), doneWithinDays = DEFAULT_SETT
  * that line. Prefers the original line number when the line still matches
  * there, falls back to a unique raw-line match. Throws ConflictError when the
  * line moved, vanished, or became ambiguous — the caller writes nothing. */
+function locateTaskLine(lines, target) {
+  if (Number.isInteger(target.line) && lines[target.line] === target.raw) {
+    return target.line;
+  }
+  const hits = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] === target.raw) hits.push(i);
+  }
+  return hits.length === 1 ? hits[0] : -1;
+}
+
 function replaceTaskLine(content, target, transform) {
   const eol = content.includes("\r\n") ? "\r\n" : "\n";
   const lines = content.split(/\r?\n/);
-  let idx = -1;
-
-  if (Number.isInteger(target.line) && lines[target.line] === target.raw) {
-    idx = target.line;
-  } else {
-    const hits = [];
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i] === target.raw) hits.push(i);
-    }
-    if (hits.length === 1) idx = hits[0];
-  }
+  const idx = locateTaskLine(lines, target);
   if (idx < 0) throw new ConflictError();
 
   const next = transform(lines[idx]);
   if (next === lines[idx]) return { content, changed: false, line: idx };
   lines[idx] = next;
+  return { content: lines.join(eol), changed: true, line: idx };
+}
+
+/* Delete a task line together with its indented sub-items. Same conflict
+ * rules as replaceTaskLine: moved / missing / ambiguous line writes nothing. */
+function deleteTaskLine(content, target) {
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  const lines = content.split(/\r?\n/);
+  const idx = locateTaskLine(lines, target);
+  if (idx < 0) throw new ConflictError();
+
+  let end = idx + 1;
+  while (end < lines.length && /^[ \t]+\S/.test(lines[end])) end++;
+  lines.splice(idx, end - idx);
+  /* Do not leave a doubled blank line where the task used to be */
+  if (
+    idx > 0 &&
+    lines[idx - 1] === "" &&
+    (idx >= lines.length || lines[idx] === "")
+  ) {
+    lines.splice(idx - 1, 1);
+  }
   return { content: lines.join(eol), changed: true, line: idx };
 }
 
@@ -1356,9 +1379,29 @@ class EisenhowerView extends ItemView {
         });
       }
     };
-    const removeTask = async () => {
+    const removeKeep = async () => {
       await this.plugin.removeTask(task);
       await this.render();
+    };
+    const removeDelete = async () => {
+      await this.plugin.removeTaskFromDiary(task);
+      await this.render();
+    };
+    /* Leaving the matrix: deleting from the diary is the default choice,
+     * keeping the line is the alternative. */
+    const addRemoveItems = (menu) => {
+      menu.addItem((item) =>
+        item
+          .setTitle("移出矩阵并删除日记中的这一条")
+          .setIcon("trash-2")
+          .onClick(removeDelete)
+      );
+      menu.addItem((item) =>
+        item
+          .setTitle("移出矩阵（保留在日记中）")
+          .setIcon("minus-circle")
+          .onClick(removeKeep)
+      );
     };
 
     /* Move menu button (desktop, on hover) */
@@ -1373,7 +1416,6 @@ class EisenhowerView extends ItemView {
       menu.showAtMouseEvent(e);
     });
 
-    /* "Delete" in diary mode = strip the quadrant tag; the line stays in the diary */
     const removeBtn = topRow.createSpan({
       cls: "task-delete",
       attr: { "aria-label": "移出矩阵" },
@@ -1381,12 +1423,7 @@ class EisenhowerView extends ItemView {
     setIcon(removeBtn, "x");
     removeBtn.addEventListener("click", (e) => {
       const menu = new Menu();
-      menu.addItem((item) =>
-        item
-          .setTitle("移出矩阵（保留在日记中）")
-          .setIcon("minus-circle")
-          .onClick(removeTask)
-      );
+      addRemoveItems(menu);
       menu.showAtMouseEvent(e);
     });
 
@@ -1410,12 +1447,7 @@ class EisenhowerView extends ItemView {
       menu.addSeparator();
       addMoveItems(menu);
       menu.addSeparator();
-      menu.addItem((item) =>
-        item
-          .setTitle("移出矩阵（保留在日记中）")
-          .setIcon("minus-circle")
-          .onClick(removeTask)
-      );
+      addRemoveItems(menu);
       menu.showAtMouseEvent(e);
     });
 
@@ -1730,7 +1762,7 @@ class EisenhowerMatrixPlugin extends Plugin {
 
   /* ── Writing (single line, atomic per file) ── */
 
-  async mutateLine(target, transform) {
+  async editFile(target, edit) {
     const file = this.app.vault.getAbstractFileByPath(target.path);
     if (!(file instanceof TFile)) {
       new Notice("找不到日记文件，已刷新。");
@@ -1741,7 +1773,7 @@ class EisenhowerMatrixPlugin extends Plugin {
     let result = null;
     await this.app.vault.process(file, (content) => {
       try {
-        const r = replaceTaskLine(content, target, transform);
+        const r = edit(content);
         result = r;
         return r.content;
       } catch (err) {
@@ -1760,6 +1792,12 @@ class EisenhowerMatrixPlugin extends Plugin {
     return result;
   }
 
+  async mutateLine(target, transform) {
+    return this.editFile(target, (content) =>
+      replaceTaskLine(content, target, transform)
+    );
+  }
+
   toggleTask(task, done) {
     return this.mutateLine(task, (raw) => lineSetDone(raw, done));
   }
@@ -1768,9 +1806,14 @@ class EisenhowerMatrixPlugin extends Plugin {
     return this.mutateLine(task, (raw) => lineSetText(raw, newText, this.settings.qTags));
   }
 
-  /* "Delete" in diary mode: strip the quadrant tag, keep the line in the diary */
+  /* Leave the matrix but keep the line in the diary: strip the quadrant tag */
   removeTask(task) {
     return this.mutateLine(task, (raw) => lineClearQuadrant(raw, this.settings.qTags));
+  }
+
+  /* Leave the matrix and delete the task from the diary (line + sub-items) */
+  removeTaskFromDiary(task) {
+    return this.editFile(task, (content) => deleteTaskLine(content, task));
   }
 
   moveTask(task, toQuadrant, meta = {}) {
@@ -1880,6 +1923,7 @@ EisenhowerMatrixPlugin.model = {
   lineSetDone,
   lineSetQuadrant,
   lineClearQuadrant,
+  deleteTaskLine,
   moveTaskLine,
   lineSetText,
   lineSetDate,
