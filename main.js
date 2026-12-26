@@ -29,6 +29,7 @@ const {
 } = require("obsidian");
 
 const VIEW_TYPE = "eisenhower-matrix-view";
+const UNCLASSIFIED_BOARD = "__none__";
 
 const DEFAULT_SETTINGS = {
   diaryFolder: "10-个人日记",
@@ -41,6 +42,8 @@ const DEFAULT_SETTINGS = {
   },
   doneWithinDays: 7,
   newTaskHeading: "今天要完成的事",
+  /* Board sections live as sub-headings under newTaskHeading in a diary */
+  boards: ["自媒体主线", "个人提升支线", "热爱生活"],
   dailyNotePath: "10-个人日记/{{YYYY}}/{{YYYY-MM-DD}}.md",
   dailyTemplate: "",
 };
@@ -275,15 +278,48 @@ function dayFromPath(path) {
   return m ? m[1] : "";
 }
 
-/* Every top-level `- [ ]` task in a note; indented lines are its sub-items */
-function extractTasks(content, { path = "", qTags = DEFAULT_SETTINGS.qTags } = {}) {
+/* Heading text of a board section: drops an optional "1." / "一、" prefix */
+function cleanBoardName(title) {
+  return String(title || "")
+    .replace(/^\s*(?:\d+[.、)）]|[一二三四五六七八九十]+[、.)])\s*/, "")
+    .trim();
+}
+
+/* Every top-level `- [ ]` task in a note; indented lines are its sub-items.
+ * A task's `board` is the sub-heading it sits under inside the tasks
+ * section (e.g. ## 今天要完成的事 → ### 自媒体主线); otherwise null. */
+function extractTasks(
+  content,
+  { path = "", qTags = DEFAULT_SETTINGS.qTags, heading = DEFAULT_SETTINGS.newTaskHeading } = {}
+) {
   const sourceDate = dayFromPath(path);
   const lines = String(content || "").split(/\r?\n/);
   const tasks = [];
   let last = null;
+  let sectionLevel = 0;
+  let board = null;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+
+    const hm = line.match(/^(#{1,6})\s+(.+?)\s*$/);
+    if (hm) {
+      const level = hm[1].length;
+      const title = hm[2];
+      if (sectionLevel && level <= sectionLevel) {
+        sectionLevel = 0;
+        board = null;
+      }
+      if (heading && title === heading) {
+        sectionLevel = level;
+        board = null;
+      } else if (sectionLevel && level > sectionLevel) {
+        board = cleanBoardName(title);
+      }
+      last = null;
+      continue;
+    }
+
     const m = TASK_LINE.exec(line);
     if (m) {
       const parsed = parseTaskLine(line, qTags);
@@ -297,6 +333,7 @@ function extractTasks(content, { path = "", qTags = DEFAULT_SETTINGS.qTags } = {
         q: parsed.q,
         date: parsed.date,
         person: parsed.person,
+        board: sectionLevel ? board : null,
         children: [],
         uid: `${path}#${i}`,
       };
@@ -387,8 +424,59 @@ function deleteTaskLine(content, target) {
   return { content: lines.join(eol), changed: true, line: idx };
 }
 
-/* Add a task line under a heading (after its last task) or at the end */
-function insertTaskIntoSection(content, heading, taskLine) {
+/* Insert a task line into a board subsection (after that subsection's last
+ * task). Creates the subsection at the end of the tasks section if missing. */
+function insertIntoBoardSection(lines, headingIdx, level, end, board, taskLine, eol) {
+  let boardIdx = -1;
+  let boardLevel = 0;
+  for (let i = headingIdx + 1; i < end; i++) {
+    const hm = lines[i].match(/^(#{1,6})\s+(.+?)\s*$/);
+    if (hm && hm[1].length > level && cleanBoardName(hm[2]) === board) {
+      boardIdx = i;
+      boardLevel = hm[1].length;
+      break;
+    }
+  }
+
+  if (boardIdx >= 0) {
+    let subEnd = end;
+    for (let i = boardIdx + 1; i < end; i++) {
+      const hm = lines[i].match(/^(#{1,6})\s+/);
+      if (hm && hm[1].length <= boardLevel) {
+        subEnd = i;
+        break;
+      }
+    }
+    let lastTaskIdx = -1;
+    for (let i = boardIdx + 1; i < subEnd; i++) {
+      if (TASK_LINE.test(lines[i])) lastTaskIdx = i;
+    }
+    let insertAt;
+    if (lastTaskIdx >= 0) {
+      insertAt = lastTaskIdx + 1;
+      while (insertAt < subEnd && /^[ \t]+\S/.test(lines[insertAt])) insertAt++;
+    } else {
+      insertAt = boardIdx + 1;
+    }
+    lines.splice(insertAt, 0, taskLine);
+    return lines.join(eol);
+  }
+
+  /* No such subsection yet: append one at the end of the tasks section */
+  let insertAt = end;
+  while (insertAt - 1 > headingIdx && lines[insertAt - 1].trim() === "") insertAt--;
+  const subLevel = Math.min(level + 1, 6);
+  const pieces = [];
+  if (insertAt > headingIdx + 1 && lines[insertAt - 1].trim() !== "") pieces.push("");
+  pieces.push(`${"#".repeat(subLevel)} ${board}`, taskLine);
+  if (insertAt < lines.length && /^#{1,6}\s/.test(lines[insertAt])) pieces.push("");
+  lines.splice(insertAt, 0, ...pieces);
+  return lines.join(eol);
+}
+
+/* Add a task line under a heading (after its last task) or at the end.
+ * With `board`, it goes under that board subsection inside the section. */
+function insertTaskIntoSection(content, heading, taskLine, board = null) {
   const text = String(content || "");
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const lines = text.split(/\r?\n/);
@@ -408,6 +496,9 @@ function insertTaskIntoSection(content, heading, taskLine) {
         end = i;
         break;
       }
+    }
+    if (board) {
+      return insertIntoBoardSection(lines, headingIdx, level, end, board, taskLine, eol);
     }
     let lastTaskIdx = -1;
     for (let i = headingIdx + 1; i < end; i++) {
@@ -619,6 +710,7 @@ class QuickAddModal extends Modal {
     this.plugin = plugin;
     this.isUrgent = false;
     this.isImportant = false;
+    this.boardSelect = null;
   }
 
   onOpen() {
@@ -630,6 +722,17 @@ class QuickAddModal extends Modal {
       attr: { type: "text", placeholder: "输入任务内容…" },
       cls: "eisenhower-modal-input",
     });
+
+    const boards = this.plugin.settings.boards || [];
+    if (boards.length) {
+      this.boardSelect = contentEl.createEl("select", {
+        cls: "eisenhower-modal-input eisenhower-board-select",
+        attr: { "aria-label": "板块" },
+      });
+      for (const b of boards) {
+        this.boardSelect.createEl("option", { text: b, value: b });
+      }
+    }
 
     const toggleRow = contentEl.createDiv({ cls: "eisenhower-toggle-row" });
     const makeToggle = (label, kind, hint) => {
@@ -749,6 +852,7 @@ class QuickAddModal extends Modal {
       if (!text) return;
       const quadrant = getQuadrant(this.isUrgent, this.isImportant);
       const meta = {};
+      if (this.boardSelect && this.boardSelect.value) meta.board = this.boardSelect.value;
       if (quadrant === "schedule") {
         const date = dateInput.value;
         if (!date) return showError("请选择日期。", dateInput);
@@ -811,8 +915,9 @@ class EisenhowerView extends ItemView {
     this.isUrgent = false;
     this.isImportant = false;
     this.hideCompleted = false;
+    this.boardFilter = null;
     /* UI state that survives re-renders (live reload) */
-    this.draft = { text: "", date: "", person: "" };
+    this.draft = { text: "", date: "", person: "", board: "" };
     this.expanded = new Set();
     this.editing = false;
     this.pendingRefresh = false;
@@ -880,6 +985,10 @@ class EisenhowerView extends ItemView {
     const seq = ++this.renderSeq;
     const data = await this.plugin.loadMatrix();
     if (seq !== this.renderSeq) return;
+    const boards = this.plugin.settings.boards || [];
+    if (!this.draft.board || !boards.includes(this.draft.board)) {
+      this.draft.board = boards[0] || "";
+    }
 
     const container = this.containerEl.children[1];
     const hadFocus = this.inputEl && document.activeElement === this.inputEl;
@@ -967,6 +1076,21 @@ class EisenhowerView extends ItemView {
       });
     }
 
+    this.boardSelect = null;
+    if (boards.length) {
+      this.boardSelect = inputRow.createEl("select", {
+        cls: "eisenhower-board-select",
+        attr: { "aria-label": "板块" },
+      });
+      for (const b of boards) {
+        this.boardSelect.createEl("option", { text: b, value: b });
+      }
+      this.boardSelect.value = this.draft.board;
+      this.boardSelect.addEventListener("change", () => {
+        this.draft.board = this.boardSelect.value;
+      });
+    }
+
     const addBtn = inputRow.createEl("button", {
       text: "添加",
       cls: "eisenhower-add-btn",
@@ -1034,6 +1158,7 @@ class EisenhowerView extends ItemView {
       const quadrant = getQuadrant(this.isUrgent, this.isImportant);
 
       const meta = {};
+      if (this.boardSelect && this.boardSelect.value) meta.board = this.boardSelect.value;
 
       if (quadrant === "schedule") {
         const date = this.dateInput.value;
@@ -1070,7 +1195,7 @@ class EisenhowerView extends ItemView {
         meta.person = person;
       }
 
-      this.draft = { text: "", date: "", person: "" };
+      this.draft = { text: "", date: "", person: "", board: this.draft.board };
       input.value = "";
       this.dateInput.value = "";
       this.delegateInput.value = "";
@@ -1094,6 +1219,45 @@ class EisenhowerView extends ItemView {
       });
     }
 
+    /* ── Board filter chips ── */
+    const extraBoards = [];
+    let hasUnclassified = false;
+    for (const q of QUADRANTS) {
+      for (const t of data[q.tag] || []) {
+        if (!t.board) hasUnclassified = true;
+        else if (!boards.includes(t.board) && !extraBoards.includes(t.board)) {
+          extraBoards.push(t.board);
+        }
+      }
+    }
+    if (boards.length || extraBoards.length || hasUnclassified) {
+      const chipDefs = [{ value: null, label: "全部" }];
+      for (const b of boards) chipDefs.push({ value: b, label: b });
+      for (const b of extraBoards) chipDefs.push({ value: b, label: b });
+      if (hasUnclassified) chipDefs.push({ value: UNCLASSIFIED_BOARD, label: "未分类" });
+      if (
+        this.boardFilter !== null &&
+        !chipDefs.some((c) => c.value === this.boardFilter)
+      ) {
+        this.boardFilter = null;
+      }
+      const filterRow = wrap.createDiv({ cls: "eisenhower-board-filters" });
+      for (const c of chipDefs) {
+        const chip = filterRow.createEl("button", {
+          cls: `eisenhower-board-filter${
+            this.boardFilter === c.value ? " is-active" : ""
+          }`,
+          text: c.label,
+        });
+        chip.addEventListener("click", () => {
+          this.boardFilter = c.value;
+          this.render();
+        });
+      }
+    } else {
+      this.boardFilter = null;
+    }
+
     /* ── Matrix: axes outside, four equal cells forming a cross ── */
     const grid = wrap.createDiv({ cls: "eisenhower-matrix" });
     grid.createDiv({ cls: "matrix-axis axis-urgent", text: "紧急" });
@@ -1106,8 +1270,13 @@ class EisenhowerView extends ItemView {
         cls: `eisenhower-quadrant ${q.cls}`,
       });
 
-      /* Quadrant data */
-      const tasks = data[q.tag] || [];
+      /* Quadrant data (board filter applied) */
+      let tasks = data[q.tag] || [];
+      if (this.boardFilter === UNCLASSIFIED_BOARD) {
+        tasks = tasks.filter((t) => !t.board);
+      } else if (this.boardFilter) {
+        tasks = tasks.filter((t) => t.board === this.boardFilter);
+      }
       const pending = tasks.filter((t) => !t.done).length;
 
       /* Filter display (hide completed) — Eliminate has no "completed" state */
@@ -1228,6 +1397,7 @@ class EisenhowerView extends ItemView {
 
   renderTask(parent, task, quadrant) {
     const today = localDate();
+    const boards = this.plugin.settings.boards || [];
     const isDropped = quadrant === "eliminate";
     const isOverdue = !isDropped && task.date && task.date < today && !task.done;
     const key = `${task.path}\u0000${task.line}`;
@@ -1334,6 +1504,15 @@ class EisenhowerView extends ItemView {
         if (open) this.expanded.delete(key);
         else this.expanded.add(key);
         this.render();
+      });
+    }
+
+    if (task.board) {
+      const bIdx = boards.indexOf(task.board);
+      topRow.createSpan({
+        cls: `task-board ${bIdx >= 0 ? `board-tone-${bIdx % 6}` : "board-other"}`,
+        text: task.board,
+        attr: { title: `板块：${task.board}` },
       });
     }
 
@@ -1572,6 +1751,67 @@ class EisenhowerSettingTab extends PluginSettingTab {
           })
       );
 
+    containerEl.createEl("h3", { text: "板块" });
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text: "日记里「新任务标题」下的小节标题（如 ### 自媒体主线）就是板块；这里调整名称与顺序。改名不会改写已有日记的小节，旧小节按原名称保留。新任务默认进第一个板块。",
+    });
+    const boards = this.plugin.settings.boards || [];
+    boards.forEach((name, idx) => {
+      const setting = new Setting(containerEl)
+        .setName(`板块 ${idx + 1}`)
+        .addText((text) =>
+          text.setValue(name).onChange(async (value) => {
+            const v = value.trim();
+            if (!v) return;
+            boards[idx] = v;
+            await this.save();
+          })
+        );
+      setting.addExtraButton((btn) =>
+        btn
+          .setIcon("chevron-up")
+          .setTooltip("上移")
+          .onClick(async () => {
+            if (idx === 0) return;
+            [boards[idx - 1], boards[idx]] = [boards[idx], boards[idx - 1]];
+            await this.save();
+            this.display();
+          })
+      );
+      setting.addExtraButton((btn) =>
+        btn
+          .setIcon("chevron-down")
+          .setTooltip("下移")
+          .onClick(async () => {
+            if (idx === boards.length - 1) return;
+            [boards[idx + 1], boards[idx]] = [boards[idx], boards[idx + 1]];
+            await this.save();
+            this.display();
+          })
+      );
+      setting.addExtraButton((btn) =>
+        btn
+          .setIcon("trash-2")
+          .setTooltip("删除板块")
+          .onClick(async () => {
+            boards.splice(idx, 1);
+            await this.save();
+            this.display();
+          })
+      );
+    });
+    new Setting(containerEl)
+      .setName("添加板块")
+      .setDesc("新增一个板块名称，再到上面改名。")
+      .addButton((btn) =>
+        btn.setButtonText("添加").onClick(async () => {
+          boards.push(`新板块${boards.length + 1}`);
+          await this.save();
+          this.display();
+        })
+      );
+
     containerEl.createEl("h3", { text: "象限标签" });
     for (const q of QUADRANTS) {
       new Setting(containerEl)
@@ -1711,6 +1951,9 @@ class EisenhowerMatrixPlugin extends Plugin {
       excludeFolders: Array.isArray(saved.excludeFolders)
         ? saved.excludeFolders
         : [...DEFAULT_SETTINGS.excludeFolders],
+      boards: Array.isArray(saved.boards)
+        ? saved.boards.map((b) => String(b).trim()).filter(Boolean)
+        : [...DEFAULT_SETTINGS.boards],
     };
     /* v0.2 and earlier had an optional auto-complete on Eliminate */
     delete this.settings.autoCompleteEliminate;
@@ -1752,7 +1995,13 @@ class EisenhowerMatrixPlugin extends Plugin {
     const tasks = [];
     for (let i = 0; i < files.length; i++) {
       if (contents[i] == null) continue;
-      tasks.push(...extractTasks(contents[i], { path: files[i].path, qTags: this.settings.qTags }));
+      tasks.push(
+        ...extractTasks(contents[i], {
+          path: files[i].path,
+          qTags: this.settings.qTags,
+          heading: this.settings.newTaskHeading,
+        })
+      );
     }
     return buildMatrix(tasks, {
       today: localDate(),
@@ -1865,13 +2114,18 @@ class EisenhowerMatrixPlugin extends Plugin {
         }
       }
       if (!content) content = `# ${today}\n`;
-      content = insertTaskIntoSection(content, this.settings.newTaskHeading, line);
+      content = insertTaskIntoSection(
+        content,
+        this.settings.newTaskHeading,
+        line,
+        meta.board || null
+      );
       await this.app.vault.create(path, content);
       return path;
     }
 
     await this.app.vault.process(file, (content) =>
-      insertTaskIntoSection(content, this.settings.newTaskHeading, line)
+      insertTaskIntoSection(content, this.settings.newTaskHeading, line, meta.board || null)
     );
     return path;
   }
@@ -1929,6 +2183,7 @@ EisenhowerMatrixPlugin.model = {
   lineSetDate,
   lineSetPerson,
   dayFromPath,
+  cleanBoardName,
   extractTasks,
   buildMatrix,
   replaceTaskLine,

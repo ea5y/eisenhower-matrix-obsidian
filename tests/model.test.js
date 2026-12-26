@@ -287,6 +287,130 @@ test("replaceTaskLine: no-op transform leaves content byte-identical", () => {
   assert.equal(r.content, content);
 });
 
+test("extractTasks: board comes from sub-heading inside the tasks section", () => {
+  const content = [
+    "# 2026-12-27",
+    "",
+    "## 今天要完成的事",
+    "",
+    "### 自媒体主线",
+    "- [ ] 剪 EP03 #q1",
+    "  - 子项",
+    "### 2.个人提升支线",
+    "- [ ] 朗读 #q3",
+    "- [ ] 没标签的待办",
+    "",
+    "## 今天想记住的事",
+    "### 不是板块",
+    "- [ ] 复盘里的任务 #q2",
+    "",
+  ].join("\n");
+  const tasks = m.extractTasks(content, { path: "10-个人日记/2026/2026-12-27.md", qTags: QT });
+  assert.deepEqual(
+    tasks.map((t) => [t.text, t.board]),
+    [
+      ["剪 EP03", "自媒体主线"],
+      ["朗读", "个人提升支线"],
+      ["没标签的待办", "个人提升支线"],
+      ["复盘里的任务", null],
+    ]
+  );
+  assert.deepEqual(tasks[0].children, ["  - 子项"]);
+});
+
+test("cleanBoardName: strips optional numbering", () => {
+  assert.equal(m.cleanBoardName("1.主线"), "主线");
+  assert.equal(m.cleanBoardName("2、 生活"), "生活");
+  assert.equal(m.cleanBoardName("三.热爱生活"), "热爱生活");
+  assert.equal(m.cleanBoardName("自媒体主线"), "自媒体主线");
+});
+
+test("insertTaskIntoSection: with board, appends under that subsection", () => {
+  const content = [
+    "## 今天要完成的事",
+    "",
+    "### 自媒体主线",
+    "- [ ] 已有主线 #q1",
+    "  - 子项",
+    "",
+    "### 热爱生活",
+    "- [ ] 买菜 #q2",
+    "",
+    "## 今天想记住的事",
+    "",
+  ].join("\n");
+  const out = m.insertTaskIntoSection(content, "今天要完成的事", "- [ ] 新主线 #q2", "自媒体主线");
+  assert.equal(
+    out,
+    [
+      "## 今天要完成的事",
+      "",
+      "### 自媒体主线",
+      "- [ ] 已有主线 #q1",
+      "  - 子项",
+      "- [ ] 新主线 #q2",
+      "",
+      "### 热爱生活",
+      "- [ ] 买菜 #q2",
+      "",
+      "## 今天想记住的事",
+      "",
+    ].join("\n")
+  );
+});
+
+test("insertTaskIntoSection: with board, creates the subsection when missing", () => {
+  const content = [
+    "## 今天要完成的事",
+    "",
+    "### 自媒体主线",
+    "- [ ] 已有主线 #q1",
+    "",
+    "## 今天想记住的事",
+    "",
+  ].join("\n");
+  const out = m.insertTaskIntoSection(content, "今天要完成的事", "- [ ] 朗读 #q3", "个人提升支线");
+  assert.equal(
+    out,
+    [
+      "## 今天要完成的事",
+      "",
+      "### 自媒体主线",
+      "- [ ] 已有主线 #q1",
+      "",
+      "### 个人提升支线",
+      "- [ ] 朗读 #q3",
+      "",
+      "## 今天想记住的事",
+      "",
+    ].join("\n")
+  );
+});
+
+test("insertTaskIntoSection: with board, inserts into an empty existing subsection", () => {
+  const content = [
+    "## 今天要完成的事",
+    "",
+    "### 自媒体主线",
+    "",
+    "### 热爱生活",
+    "",
+  ].join("\n");
+  const out = m.insertTaskIntoSection(content, "今天要完成的事", "- [ ] 剪片 #q1", "自媒体主线");
+  assert.equal(
+    out,
+    [
+      "## 今天要完成的事",
+      "",
+      "### 自媒体主线",
+      "- [ ] 剪片 #q1",
+      "",
+      "### 热爱生活",
+      "",
+    ].join("\n")
+  );
+});
+
 test("deleteTaskLine: removes the task line and its indented sub-items only", () => {
   const content = [
     "# 2026-12-26",
