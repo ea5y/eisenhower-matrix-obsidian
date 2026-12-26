@@ -16,10 +16,10 @@ Fork 自 [oamadorr/eisenhower-matrix-obsidian](https://github.com/oamadorr/eisen
 
 | 标签 | 象限 | 含义 |
 | --- | --- | --- |
-| `#q1` | Do Now | 紧急 + 重要 |
-| `#q2` | Schedule | 重要 + 不紧急，配 `📅 截止日` |
-| `#q3` | Delegate | 紧急 + 不重要，配 `👤 负责人` |
-| `#q4` | Eliminate | 不紧急 + 不重要，移入时自动勾选完成 |
+| `#q1` | 立即做 | 紧急 + 重要 |
+| `#q2` | 计划 | 重要 + 不紧急，配 `📅 截止日` |
+| `#q3` | 委派 | 紧急 + 不重要，配 `👤 负责人` |
+| `#q4` | 舍弃 | 不紧急 + 不重要，移入时自动勾选完成 |
 
 规范写法：`- [ ] 文本 #qN 👤 负责人 📅 YYYY-MM-DD`（顺序不强制，解析时都会认出来；写回时按这个顺序整理）。四个标签名、扫描目录、排除目录都能在设置里改。
 
@@ -40,18 +40,18 @@ Fork 自 [oamadorr/eisenhower-matrix-obsidian](https://github.com/oamadorr/eisen
 
 | 设置 | 默认 | 说明 |
 | --- | --- | --- |
-| Diary folder | `10-个人日记` | 只扫描这个目录下的 markdown |
-| Excluded folders | `10-个人日记/模板` | 每行一个目录，扫描时跳过 |
-| Quadrant tags | `#q1` `#q2` `#q3` `#q4` | 四个象限各自的标签（自动补 `#`） |
-| Show completed tasks for (days) | `7` | 已完成任务按来源日记日期保留天数；`-1` 不显示 |
-| New task heading | `今天要完成的事` | 当天日记中有这个标题就插到它名下最后一条任务后 |
-| Daily note path | `10-个人日记/{{YYYY}}/{{YYYY-MM-DD}}.md` | 新任务落点，支持 `{{YYYY}} {{MM}} {{DD}} {{YYYY-MM-DD}}` |
-| Daily template | 空 | 新建当天日记时的模板，支持 `{{date}}`、`{{date:YYYY/MM/DD}}`、`{{title}}` |
-| Auto-complete Eliminate | 开 | 移入 `#q4` 时自动勾选完成，移出时取消 |
+| 日记目录 | `10-个人日记` | 只扫描这个目录下的 Markdown |
+| 排除目录 | `10-个人日记/模板` | 每行一个目录，扫描时跳过 |
+| 象限标签 | `#q1` `#q2` `#q3` `#q4` | 四个象限各自的标签（自动补 `#`） |
+| 已完成任务保留天数 | `7` | 已完成任务按来源日记日期保留天数；`-1` 不显示 |
+| 新任务标题 | `今天要完成的事` | 当天日记中有这个标题就插到它名下最后一条任务后 |
+| 日记文件路径 | `10-个人日记/{{YYYY}}/{{YYYY-MM-DD}}.md` | 新任务落点，支持 `{{YYYY}} {{MM}} {{DD}} {{YYYY-MM-DD}}` |
+| 日记模板 | 空 | 新建当天日记时的模板，支持 `{{date}}`、`{{date:YYYY/MM/DD}}`、`{{title}}` |
+| 移入「舍弃」时自动完成 | 开 | 移入 `#q4` 时自动勾选完成，移出时取消 |
 
 ## 安装
 
-把 `main.js`、`manifest.json`、`styles.css` 拷贝（或软链接整个目录）到 vault 的 `.obsidian/plugins/diary-eisenhower-matrix/`，在「第三方插件」里启用 **Eisenhower Matrix (Diary)**。可与原版同时安装，但两者各出一个视图；不需要原版时停用即可。插件 id 与原版不同（`diary-eisenhower-matrix`），互不覆盖。
+把 `main.js`、`manifest.json`、`styles.css` 拷贝（或软链接整个目录）到 vault 的 `.obsidian/plugins/diary-eisenhower-matrix/`，在「第三方插件」里启用 **日记四象限**。可与原版同时安装，但两者各出一个视图；不需要原版时停用即可。插件 id 与原版不同（`diary-eisenhower-matrix`），互不覆盖。
 
 ## 开发与测试
 
@@ -71,6 +71,7 @@ npm test          # 等价于 node --test tests/model.test.js
 - 新任务落入当天日记，不再写独立数据文件；支持日记模板。
 - 卡片增加来源日记日期徽章，点击跳转；空矩阵时显示引导提示。
 - 设置页全部换成日记版选项。
+- 界面全量汉化（v0.2.0）：象限名、弹窗、按钮、提示、设置项、命令面板与通知均为中文；日期显示为「12月26日」。
 
 ## License
 

@@ -52,9 +52,9 @@ const QUADRANTS = [
     cls: "q1",
     num: 1,
     lucide: "zap",
-    axes: "Urgent · Important",
-    title: "Do Now",
-    subtitle: "Urgent + Important",
+    axes: "紧急 · 重要",
+    title: "立即做",
+    subtitle: "紧急 + 重要",
     tag: "do",
   },
   {
@@ -62,9 +62,9 @@ const QUADRANTS = [
     cls: "q2",
     num: 2,
     lucide: "calendar",
-    axes: "Not urgent · Important",
-    title: "Schedule",
-    subtitle: "Important + Not Urgent",
+    axes: "不紧急 · 重要",
+    title: "计划",
+    subtitle: "重要 + 不紧急",
     tag: "schedule",
   },
   {
@@ -72,9 +72,9 @@ const QUADRANTS = [
     cls: "q3",
     num: 3,
     lucide: "users",
-    axes: "Urgent · Not important",
-    title: "Delegate",
-    subtitle: "Urgent + Not Important",
+    axes: "紧急 · 不重要",
+    title: "委派",
+    subtitle: "紧急 + 不重要",
     tag: "delegate",
   },
   {
@@ -82,9 +82,9 @@ const QUADRANTS = [
     cls: "q4",
     num: 4,
     lucide: "archive-x",
-    axes: "Not urgent · Not important",
-    title: "Eliminate",
-    subtitle: "Not Urgent + Not Important",
+    axes: "不紧急 · 不重要",
+    title: "舍弃",
+    subtitle: "不紧急 + 不重要",
     tag: "eliminate",
   },
 ];
@@ -427,18 +427,18 @@ class MoveTaskModal extends Modal {
     contentEl.addClass("eisenhower-modal");
 
     if (this.targetQuadrant === "schedule") {
-      contentEl.createEl("h3", { text: "Schedule date" });
+      contentEl.createEl("h3", { text: "计划日期" });
       contentEl.createEl("p", {
-        text: "Select the due date for this task.",
+        text: "为这条任务选择截止日期。",
         cls: "eisenhower-modal-desc",
       });
 
       /* Quick date buttons */
       const quickDatesRow = contentEl.createDiv({ cls: "eisenhower-modal-quick-dates" });
       const quickDates = [
-        { label: "Tomorrow", value: localDate(1) },
-        { label: "+7 days", value: localDate(7) },
-        { label: "+30 days", value: localDate(30) },
+        { label: "明天", value: localDate(1) },
+        { label: "+7 天", value: localDate(7) },
+        { label: "+30 天", value: localDate(30) },
       ];
 
       const today = localDate();
@@ -460,11 +460,11 @@ class MoveTaskModal extends Modal {
 
       const btnRow = contentEl.createDiv({ cls: "eisenhower-modal-actions" });
       const cancelBtn = btnRow.createEl("button", {
-        text: "Cancel",
+        text: "取消",
         cls: "eisenhower-modal-cancel",
       });
       const btn = btnRow.createEl("button", {
-        text: "Confirm",
+        text: "确定",
         cls: "eisenhower-add-btn eisenhower-modal-btn",
       });
 
@@ -474,13 +474,13 @@ class MoveTaskModal extends Modal {
         const date = dateInput.value;
         if (!date) {
           dateInput.classList.add("input-error");
-          errorEl.textContent = "Please select a date.";
+          errorEl.textContent = "请选择日期。";
           errorEl.classList.remove("hidden");
           return;
         }
         if (date < today) {
           dateInput.classList.add("input-error");
-          errorEl.textContent = "Date cannot be in the past.";
+          errorEl.textContent = "日期不能早于今天。";
           errorEl.classList.remove("hidden");
           return;
         }
@@ -497,14 +497,14 @@ class MoveTaskModal extends Modal {
         if (e.key === "Enter") submit();
       });
     } else if (this.targetQuadrant === "delegate") {
-      contentEl.createEl("h3", { text: "Assignee" });
+      contentEl.createEl("h3", { text: "负责人" });
       contentEl.createEl("p", {
-        text: "Enter the name of the person responsible for this task.",
+        text: "填写负责这条任务的人。",
         cls: "eisenhower-modal-desc",
       });
 
       const personInput = contentEl.createEl("input", {
-        attr: { type: "text", placeholder: "Assignee name..." },
+        attr: { type: "text", placeholder: "负责人姓名…" },
         cls: "eisenhower-modal-input",
       });
 
@@ -536,11 +536,11 @@ class MoveTaskModal extends Modal {
 
       const btnRow = contentEl.createDiv({ cls: "eisenhower-modal-actions" });
       const cancelBtn = btnRow.createEl("button", {
-        text: "Cancel",
+        text: "取消",
         cls: "eisenhower-modal-cancel",
       });
       const btn = btnRow.createEl("button", {
-        text: "Confirm",
+        text: "确定",
         cls: "eisenhower-add-btn eisenhower-modal-btn",
       });
 
@@ -550,7 +550,7 @@ class MoveTaskModal extends Modal {
         const person = personInput.value.trim();
         if (!person) {
           personInput.classList.add("input-error");
-          errorEl.textContent = "Please enter the assignee name.";
+          errorEl.textContent = "请填写负责人姓名。";
           errorEl.classList.remove("hidden");
           return;
         }
@@ -587,10 +587,10 @@ class QuickAddModal extends Modal {
   onOpen() {
     const { contentEl } = this;
     contentEl.addClass("eisenhower-modal", "eisenhower-quick-add");
-    contentEl.createEl("h3", { text: "Add task to today's diary" });
+    contentEl.createEl("h3", { text: "添加任务到今天的日记" });
 
     const input = contentEl.createEl("input", {
-      attr: { type: "text", placeholder: "Type a task..." },
+      attr: { type: "text", placeholder: "输入任务内容…" },
       cls: "eisenhower-modal-input",
     });
 
@@ -615,13 +615,13 @@ class QuickAddModal extends Modal {
       });
       return set;
     };
-    const setUrgent = makeToggle("Urgent", "urgent", "Alt+U");
-    const setImportant = makeToggle("Important", "important", "Alt+I");
+    const setUrgent = makeToggle("紧急", "urgent", "Alt+U");
+    const setImportant = makeToggle("重要", "important", "Alt+I");
     const previewEl = toggleRow.createSpan({ cls: "eisenhower-preview" });
 
     contentEl.createDiv({
       cls: "eisenhower-modal-desc eisenhower-quick-hint",
-      text: "Alt+1–4 picks a quadrant · Alt+U / Alt+I toggle · Enter adds",
+      text: "Alt+1–4 选象限 · Alt+U / Alt+I 切换 · Enter 添加",
     });
 
     /* Schedule: date */
@@ -632,9 +632,9 @@ class QuickAddModal extends Modal {
       cls: "eisenhower-modal-input",
     });
     for (const qd of [
-      { label: "Tomorrow", value: localDate(1) },
-      { label: "+7 days", value: localDate(7) },
-      { label: "+30 days", value: localDate(30) },
+      { label: "明天", value: localDate(1) },
+      { label: "+7 天", value: localDate(7) },
+      { label: "+30 天", value: localDate(30) },
     ]) {
       const b = quickDatesRow.createEl("button", { text: qd.label });
       b.addEventListener("click", () => {
@@ -646,7 +646,7 @@ class QuickAddModal extends Modal {
     /* Delegate: assignee */
     const personWrap = contentEl.createDiv({ cls: "hidden" });
     const personInput = personWrap.createEl("input", {
-      attr: { type: "text", placeholder: "Assignee name..." },
+      attr: { type: "text", placeholder: "负责人姓名…" },
       cls: "eisenhower-modal-input",
     });
     const suggestionsRow = personWrap.createDiv({ cls: "eisenhower-modal-suggestions" });
@@ -682,11 +682,11 @@ class QuickAddModal extends Modal {
 
     const btnRow = contentEl.createDiv({ cls: "eisenhower-modal-actions" });
     const cancelBtn = btnRow.createEl("button", {
-      text: "Cancel",
+      text: "取消",
       cls: "eisenhower-modal-cancel",
     });
     const addBtn = btnRow.createEl("button", {
-      text: "Add",
+      text: "添加",
       cls: "eisenhower-add-btn eisenhower-modal-btn",
     });
 
@@ -714,20 +714,20 @@ class QuickAddModal extends Modal {
       const meta = {};
       if (quadrant === "schedule") {
         const date = dateInput.value;
-        if (!date) return showError("Please select a date.", dateInput);
-        if (date < localDate()) return showError("Date cannot be in the past.", dateInput);
+        if (!date) return showError("请选择日期。", dateInput);
+        if (date < localDate()) return showError("日期不能早于今天。", dateInput);
         meta.date = date;
       }
       if (quadrant === "delegate") {
         const person = personInput.value.trim();
-        if (!person) return showError("Please enter the assignee name.", personInput);
+        if (!person) return showError("请填写负责人姓名。", personInput);
         meta.person = person;
       }
       const done =
         this.plugin.settings.autoCompleteEliminate && quadrant === "eliminate";
       await this.plugin.addTask(quadrant, text, done, meta);
       const q = QUADRANTS.find((x) => x.tag === quadrant);
-      new Notice(`Added to ${q.title} — today's diary`);
+      new Notice(`已添加到「${q.title}」— 今天的日记`);
       this.close();
     };
 
@@ -791,7 +791,7 @@ class EisenhowerView extends ItemView {
   }
 
   getDisplayText() {
-    return "Eisenhower Matrix";
+    return "四象限";
   }
 
   getIcon() {
@@ -859,7 +859,7 @@ class EisenhowerView extends ItemView {
 
     const inputRow = inputArea.createDiv({ cls: "eisenhower-input-row" });
     const input = inputRow.createEl("input", {
-      attr: { type: "text", placeholder: "Type a task..." },
+      attr: { type: "text", placeholder: "输入任务内容…" },
       cls: "eisenhower-input",
     });
     this.inputEl = input;
@@ -882,9 +882,9 @@ class EisenhowerView extends ItemView {
     /* Quick date buttons in main form */
     this.dateQuickBtns = extrasRow.createDiv({ cls: "eisenhower-modal-quick-dates hidden" });
     const mainQuickDates = [
-      { label: "Tomorrow", value: localDate(1) },
-      { label: "+7 days", value: localDate(7) },
-      { label: "+30 days", value: localDate(30) },
+      { label: "明天", value: localDate(1) },
+      { label: "+7 天", value: localDate(7) },
+      { label: "+30 天", value: localDate(30) },
     ];
     for (const qd of mainQuickDates) {
       const qBtn = this.dateQuickBtns.createEl("button", { text: qd.label });
@@ -899,7 +899,7 @@ class EisenhowerView extends ItemView {
     this.dateError = extrasRow.createDiv({ cls: "eisenhower-modal-error hidden" });
 
     this.delegateInput = extrasRow.createEl("input", {
-      attr: { type: "text", placeholder: "Assignee..." },
+      attr: { type: "text", placeholder: "负责人…" },
       cls: "eisenhower-delegate-input hidden",
     });
     this.delegateInput.value = this.draft.person;
@@ -933,7 +933,7 @@ class EisenhowerView extends ItemView {
     }
 
     const addBtn = inputRow.createEl("button", {
-      text: "Add",
+      text: "添加",
       cls: "eisenhower-add-btn",
     });
 
@@ -949,7 +949,7 @@ class EisenhowerView extends ItemView {
     const urgentSlider = urgentLabel.createSpan({
       cls: `toggle-slider ${this.isUrgent ? "active urgent" : ""}`,
     });
-    urgentLabel.createSpan({ text: "Urgent", cls: "toggle-label" });
+    urgentLabel.createSpan({ text: "紧急", cls: "toggle-label" });
 
     urgentCb.addEventListener("change", () => {
       this.isUrgent = urgentCb.checked;
@@ -968,7 +968,7 @@ class EisenhowerView extends ItemView {
     const importantSlider = importantLabel.createSpan({
       cls: `toggle-slider ${this.isImportant ? "active important" : ""}`,
     });
-    importantLabel.createSpan({ text: "Important", cls: "toggle-label" });
+    importantLabel.createSpan({ text: "重要", cls: "toggle-label" });
 
     importantCb.addEventListener("change", () => {
       this.isImportant = importantCb.checked;
@@ -981,7 +981,7 @@ class EisenhowerView extends ItemView {
     this.updatePreview(previewEl);
     this.updateExtras();
 
-    const hideLabel = this.hideCompleted ? "Show completed" : "Hide completed";
+    const hideLabel = this.hideCompleted ? "显示已完成" : "隐藏已完成";
     const toggleBtn = toggleRow.createEl("button", {
       cls: `eisenhower-hide-toggle clickable-icon ${this.hideCompleted ? "is-active" : ""}`,
       attr: { "aria-label": hideLabel, title: hideLabel },
@@ -1004,14 +1004,14 @@ class EisenhowerView extends ItemView {
         const date = this.dateInput.value;
         if (!date) {
           this.dateInput.classList.add("input-error");
-          this.dateError.textContent = "Please select a date.";
+          this.dateError.textContent = "请选择日期。";
           this.dateError.classList.remove("hidden");
           this.dateInput.focus();
           return;
         }
         if (date < localDate()) {
           this.dateInput.classList.add("input-error");
-          this.dateError.textContent = "Date cannot be in the past.";
+          this.dateError.textContent = "日期不能早于今天。";
           this.dateError.classList.remove("hidden");
           this.dateInput.focus();
           return;
@@ -1025,7 +1025,7 @@ class EisenhowerView extends ItemView {
         const person = this.delegateInput.value.trim();
         if (!person) {
           this.delegateInput.classList.add("input-error");
-          this.delegateError.textContent = "Please enter the assignee name.";
+          this.delegateError.textContent = "请填写负责人姓名。";
           this.delegateError.classList.remove("hidden");
           this.delegateInput.focus();
           return;
@@ -1058,16 +1058,16 @@ class EisenhowerView extends ItemView {
       const tagList = QUADRANTS.map((q) => this.plugin.settings.qTags[q.tag]).join(" ");
       wrap.createDiv({
         cls: "eisenhower-empty-hint",
-        text: `No tagged tasks in ${this.plugin.settings.diaryFolder} yet — add ${tagList} to a diary to-do line and it shows up here.`,
+        text: `「${this.plugin.settings.diaryFolder}」里还没有带标签的任务——在日记的待办行尾加上 ${tagList}，它就会出现在这里。`,
       });
     }
 
     /* ── Matrix: axes outside, four equal cells forming a cross ── */
     const grid = wrap.createDiv({ cls: "eisenhower-matrix" });
-    grid.createDiv({ cls: "matrix-axis axis-urgent", text: "Urgent" });
-    grid.createDiv({ cls: "matrix-axis axis-not-urgent", text: "Not urgent" });
-    grid.createDiv({ cls: "matrix-axis axis-important", text: "Important" });
-    grid.createDiv({ cls: "matrix-axis axis-not-important", text: "Not important" });
+    grid.createDiv({ cls: "matrix-axis axis-urgent", text: "紧急" });
+    grid.createDiv({ cls: "matrix-axis axis-not-urgent", text: "不紧急" });
+    grid.createDiv({ cls: "matrix-axis axis-important", text: "重要" });
+    grid.createDiv({ cls: "matrix-axis axis-not-important", text: "不重要" });
 
     for (const q of QUADRANTS) {
       const quadrantEl = grid.createDiv({
@@ -1121,7 +1121,7 @@ class EisenhowerView extends ItemView {
       titleEl.createSpan({
         cls: "quadrant-counter",
         text: `${pending}/${tasks.length}`,
-        attr: { title: `${pending} pending of ${tasks.length}` },
+        attr: { title: `${pending} 条未完成 / 共 ${tasks.length} 条` },
       });
       quadrantEl.createDiv({ cls: "quadrant-axes", text: q.axes });
 
@@ -1136,8 +1136,8 @@ class EisenhowerView extends ItemView {
           cls: "quadrant-empty",
           text:
             this.hideCompleted && tasks.length > 0
-              ? `${tasks.length} completed task(s)`
-              : "No tasks",
+              ? `已隐藏 ${tasks.length} 条已完成`
+              : "暂无任务",
         });
       }
     }
@@ -1271,7 +1271,7 @@ class EisenhowerView extends ItemView {
       const toggle = topRow.createSpan({
         cls: "task-children-toggle",
         text: `${open ? "▾" : "▸"} ${task.children.length}`,
-        attr: { title: open ? "Hide sub-items" : "Show sub-items" },
+        attr: { title: open ? "收起子项" : "展开子项" },
       });
       toggle.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1285,7 +1285,7 @@ class EisenhowerView extends ItemView {
     if (task.date) {
       const badge = topRow.createSpan({
         cls: `task-badge ${isOverdue ? "badge-overdue" : "badge-date"}`,
-        attr: isOverdue ? { title: "Overdue" } : {},
+        attr: isOverdue ? { title: "已逾期" } : {},
       });
       setIcon(badge.createSpan({ cls: "eisenhower-icon" }), isOverdue ? "alert-triangle" : "calendar");
       badge.createSpan({ text: this.formatDate(task.date) });
@@ -1301,8 +1301,8 @@ class EisenhowerView extends ItemView {
     /* Source diary badge: click opens the diary note at this task's line */
     const sourceBadge = topRow.createSpan({
       cls: "task-source",
-      text: task.sourceDate ? task.sourceDate.slice(5) : "diary",
-      attr: { title: task.sourceDate ? `From diary ${task.sourceDate}` : "From diary" },
+      text: task.sourceDate ? task.sourceDate.slice(5) : "日记",
+      attr: { title: task.sourceDate ? `来自日记 ${task.sourceDate}` : "来自日记" },
     });
     sourceBadge.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1327,7 +1327,7 @@ class EisenhowerView extends ItemView {
     /* Move menu button (desktop, on hover) */
     const moveBtn = topRow.createSpan({
       cls: "task-move",
-      attr: { "aria-label": "Move to…" },
+      attr: { "aria-label": "移动到…" },
     });
     setIcon(moveBtn, "arrow-left-right");
     moveBtn.addEventListener("click", (e) => {
@@ -1339,14 +1339,14 @@ class EisenhowerView extends ItemView {
     /* "Delete" in diary mode = strip the quadrant tag; the line stays in the diary */
     const removeBtn = topRow.createSpan({
       cls: "task-delete",
-      attr: { "aria-label": "Remove from matrix" },
+      attr: { "aria-label": "移出矩阵" },
     });
     setIcon(removeBtn, "x");
     removeBtn.addEventListener("click", (e) => {
       const menu = new Menu();
       menu.addItem((item) =>
         item
-          .setTitle("Remove from matrix (keep in diary)")
+          .setTitle("移出矩阵（保留在日记中）")
           .setIcon("minus-circle")
           .onClick(removeTask)
       );
@@ -1356,7 +1356,7 @@ class EisenhowerView extends ItemView {
     /* All actions in one menu (touch screens) */
     const more = topRow.createSpan({
       cls: "task-more",
-      attr: { "aria-label": "Task actions" },
+      attr: { "aria-label": "任务操作" },
     });
     setIcon(more, "more-horizontal");
     more.addEventListener("click", (e) => {
@@ -1364,18 +1364,18 @@ class EisenhowerView extends ItemView {
       const menu = new Menu();
       if (!task.done) {
         menu.addItem((item) =>
-          item.setTitle("Edit").setIcon("pencil").onClick(startEditing)
+          item.setTitle("编辑").setIcon("pencil").onClick(startEditing)
         );
       }
       menu.addItem((item) =>
-        item.setTitle("Open in diary").setIcon("file-text").onClick(() => this.openSource(task))
+        item.setTitle("在日记中打开").setIcon("file-text").onClick(() => this.openSource(task))
       );
       menu.addSeparator();
       addMoveItems(menu);
       menu.addSeparator();
       menu.addItem((item) =>
         item
-          .setTitle("Remove from matrix (keep in diary)")
+          .setTitle("移出矩阵（保留在日记中）")
           .setIcon("minus-circle")
           .onClick(removeTask)
       );
@@ -1396,7 +1396,7 @@ class EisenhowerView extends ItemView {
   async openSource(task) {
     const file = this.app.vault.getAbstractFileByPath(task.path);
     if (!file) {
-      new Notice("Diary note not found.");
+      new Notice("找不到对应的日记。");
       return;
     }
     const leaf = this.app.workspace.getLeaf(false);
@@ -1446,12 +1446,8 @@ class EisenhowerView extends ItemView {
   }
 
   formatDate(dateStr) {
-    const months = [
-      "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-      "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
     const [y, m, d] = dateStr.split("-");
-    return `${months[parseInt(m) - 1]} ${parseInt(d)}, ${y}`;
+    return `${parseInt(m)}月${parseInt(d)}日`;
   }
 }
 
@@ -1472,15 +1468,15 @@ class EisenhowerSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
 
-    containerEl.createEl("h2", { text: "Eisenhower Matrix (Diary) — Settings" });
+    containerEl.createEl("h2", { text: "日记四象限 — 设置" });
     containerEl.createEl("p", {
       cls: "setting-item-description",
-      text: "Tasks live in your diary notes. A to-do line joins a quadrant when it carries the quadrant tag, e.g.  - [ ] 写周报 #q1 👤 小王 📅 2026-12-30",
+      text: "任务就住在你的日记里：待办行带上象限标签就会进入对应象限，例如  - [ ] 写周报 #q1 👤 小王 📅 2026-12-30",
     });
 
     new Setting(containerEl)
-      .setName("Diary folder")
-      .setDesc("Only markdown notes inside this folder are scanned for tasks.")
+      .setName("日记目录")
+      .setDesc("只扫描这个目录下的 Markdown 笔记。")
       .addText((text) =>
         text
           .setPlaceholder("10-个人日记")
@@ -1492,8 +1488,8 @@ class EisenhowerSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Excluded folders")
-      .setDesc("One folder path per line; skipped while scanning (templates etc.).")
+      .setName("排除目录")
+      .setDesc("每行一个目录路径，扫描时跳过（模板目录等）。")
       .addTextArea((text) =>
         text
           .setPlaceholder("10-个人日记/模板")
@@ -1507,10 +1503,10 @@ class EisenhowerSettingTab extends PluginSettingTab {
           })
       );
 
-    containerEl.createEl("h3", { text: "Quadrant tags" });
+    containerEl.createEl("h3", { text: "象限标签" });
     for (const q of QUADRANTS) {
       new Setting(containerEl)
-        .setName(`${q.num}. ${q.title} tag`)
+        .setName(`${q.num}. ${q.title} 标签`)
         .setDesc(q.subtitle)
         .addText((text) =>
           text
@@ -1526,8 +1522,8 @@ class EisenhowerSettingTab extends PluginSettingTab {
     }
 
     new Setting(containerEl)
-      .setName("Show completed tasks for (days)")
-      .setDesc("Completed tagged tasks appear only while their diary is within this many days. -1 hides completed tasks entirely.")
+      .setName("已完成任务保留天数")
+      .setDesc("已完成且带标签的任务，只在来源日记距今不超过这些天时显示；填 -1 则完全不显示已完成任务。")
       .addText((text) =>
         text
           .setPlaceholder("7")
@@ -1542,8 +1538,8 @@ class EisenhowerSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("New task heading")
-      .setDesc("When today's diary has this heading, new tasks go under it; otherwise they are appended at the end.")
+      .setName("新任务标题")
+      .setDesc("当天日记里有这个标题时，新任务追加到它名下；没有就追加到文末。")
       .addText((text) =>
         text
           .setPlaceholder("今天要完成的事")
@@ -1555,8 +1551,8 @@ class EisenhowerSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Daily note path")
-      .setDesc("Where new tasks go. Tokens: {{YYYY}}, {{MM}}, {{DD}}, {{YYYY-MM-DD}}. Created when missing.")
+      .setName("日记文件路径")
+      .setDesc("新任务写到哪里。占位符：{{YYYY}}、{{MM}}、{{DD}}、{{YYYY-MM-DD}}；文件不存在时自动新建。")
       .addText((text) =>
         text
           .setPlaceholder(DEFAULT_SETTINGS.dailyNotePath)
@@ -1568,8 +1564,8 @@ class EisenhowerSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Daily template")
-      .setDesc("Optional template for a newly created daily note. Supports {{date}} and {{title}}.")
+      .setName("日记模板")
+      .setDesc("新建当天日记时套用的模板（可选）。支持 {{date}} 与 {{title}}。")
       .addText((text) =>
         text
           .setPlaceholder("10-个人日记/模板/日记.md")
@@ -1581,8 +1577,8 @@ class EisenhowerSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Auto-complete Eliminate")
-      .setDesc("Tasks moved to Eliminate are checked off automatically.")
+      .setName("移入「舍弃」时自动完成")
+      .setDesc("任务移到「舍弃」象限时自动勾选完成。")
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.autoCompleteEliminate)
@@ -1602,26 +1598,26 @@ class EisenhowerMatrixPlugin extends Plugin {
 
     this.registerView(VIEW_TYPE, (leaf) => new EisenhowerView(leaf, this));
 
-    this.addRibbonIcon("layout-grid", "Eisenhower Matrix", () => {
+    this.addRibbonIcon("layout-grid", "四象限", () => {
       this.activateView();
     });
 
     this.addCommand({
       id: "open-eisenhower-matrix",
-      name: "Open Eisenhower Matrix",
+      name: "打开四象限矩阵",
       callback: () => this.activateView(),
     });
 
     this.addCommand({
       id: "add-task",
-      name: "Add task to today's diary",
+      name: "添加任务到今天的日记",
       callback: () => new QuickAddModal(this.app, this).open(),
     });
 
     this.addSettingTab(new EisenhowerSettingTab(this.app, this));
 
     this.registerHoverLinkSource(VIEW_TYPE, {
-      display: "Eisenhower Matrix",
+      display: "四象限",
       defaultMod: true,
     });
 
@@ -1709,7 +1705,7 @@ class EisenhowerMatrixPlugin extends Plugin {
   async mutateLine(target, transform) {
     const file = this.app.vault.getAbstractFileByPath(target.path);
     if (!(file instanceof TFile)) {
-      new Notice("Diary note not found — refreshed.");
+      new Notice("找不到日记文件，已刷新。");
       this.refreshViews();
       return null;
     }
@@ -1729,7 +1725,7 @@ class EisenhowerMatrixPlugin extends Plugin {
       }
     });
     if (conflict) {
-      new Notice("Diary task changed — refreshed.");
+      new Notice("日记里的任务已变化，已刷新。");
       this.refreshViews();
       return null;
     }
