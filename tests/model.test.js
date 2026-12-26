@@ -490,14 +490,79 @@ test("insertTaskIntoSection: empty heading section gets the first task", () => {
   assert.equal(out, "## 今天要完成的事\n- [ ] 第一件事 #q1\n\n## 其他\n内容\n");
 });
 
-test("insertTaskIntoSection: without the heading, appends at the end", () => {
+test("insertTaskIntoSection: without the heading, creates the tasks section at the end", () => {
   assert.equal(
     m.insertTaskIntoSection("# 2026-12-26\n\n今天随便写写\n", "今天要完成的事", "- [ ] a #q1"),
-    "# 2026-12-26\n\n今天随便写写\n\n- [ ] a #q1\n"
+    "# 2026-12-26\n\n今天随便写写\n\n## 今天要完成的事\n- [ ] a #q1\n"
   );
   assert.equal(
     m.insertTaskIntoSection("", "今天要完成的事", "- [ ] a #q1"),
-    "- [ ] a #q1\n"
+    "## 今天要完成的事\n- [ ] a #q1\n"
+  );
+  assert.equal(
+    m.insertTaskIntoSection("# 2026-12-26\r\n\r\n正文\r\n", "今天要完成的事", "- [ ] a #q1"),
+    "# 2026-12-26\r\n\r\n正文\r\n\r\n## 今天要完成的事\r\n- [ ] a #q1\r\n"
+  );
+});
+
+test("insertTaskIntoSection: without the heading, builds the board skeleton from settings", () => {
+  const boards = ["自媒体主线", "个人提升支线", "热爱生活"];
+  assert.equal(
+    m.buildDiarySkeleton("今天要完成的事", boards),
+    [
+      "## 今天要完成的事",
+      "",
+      "### 自媒体主线",
+      "",
+      "### 个人提升支线",
+      "",
+      "### 热爱生活",
+      "",
+    ].join("\n")
+  );
+  assert.equal(m.buildDiarySkeleton("今天要完成的事", []), "## 今天要完成的事\n");
+  assert.equal(m.buildDiarySkeleton("", boards), "");
+
+  const out = m.insertTaskIntoSection(
+    "# 2026-12-26\n\n随手记一句\n",
+    "今天要完成的事",
+    "- [ ] 朗读 #q3",
+    "个人提升支线",
+    { boards }
+  );
+  assert.equal(
+    out,
+    [
+      "# 2026-12-26",
+      "",
+      "随手记一句",
+      "",
+      "## 今天要完成的事",
+      "",
+      "### 自媒体主线",
+      "",
+      "### 个人提升支线",
+      "- [ ] 朗读 #q3",
+      "",
+      "### 热爱生活",
+      "",
+    ].join("\n")
+  );
+  /* Round-trip: the new task is recognised under its board */
+  const tasks = m.extractTasks(out, { path: "10-个人日记/2026/2026-12-26.md", qTags: QT });
+  assert.deepEqual(
+    tasks.map((t) => [t.text, t.board]),
+    [["朗读", "个人提升支线"]]
+  );
+});
+
+test("insertTaskIntoSection: empty new diary gets heading + board + task", () => {
+  const out = m.insertTaskIntoSection("", "今天要完成的事", "- [ ] 剪片 #q1", "自媒体主线", {
+    boards: ["自媒体主线", "热爱生活"],
+  });
+  assert.equal(
+    out,
+    ["## 今天要完成的事", "", "### 自媒体主线", "- [ ] 剪片 #q1", "", "### 热爱生活", ""].join("\n")
   );
 });
 

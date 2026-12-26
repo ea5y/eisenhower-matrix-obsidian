@@ -474,9 +474,33 @@ function insertIntoBoardSection(lines, headingIdx, level, end, board, taskLine, 
   return lines.join(eol);
 }
 
+/* Default diary skeleton built from settings (no template needed):
+ *   ## 今天要完成的事
+ *
+ *   ### 板块一
+ *
+ *   ### 板块二
+ * Missing subsections are added on demand by insertIntoBoardSection. */
+function buildDiarySkeleton(heading, boards = [], headingLevel = 2) {
+  const name = String(heading || "").trim();
+  if (!name) return "";
+  const level = Math.min(Math.max(Number(headingLevel) || 2, 1), 6);
+  const lines = [`${"#".repeat(level)} ${name}`];
+  for (const b of boards || []) {
+    const board = String(b || "").trim();
+    if (!board) continue;
+    lines.push("", `${"#".repeat(Math.min(level + 1, 6))} ${board}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
 /* Add a task line under a heading (after its last task) or at the end.
- * With `board`, it goes under that board subsection inside the section. */
-function insertTaskIntoSection(content, heading, taskLine, board = null) {
+ * With `board`, it goes under that board subsection inside the section.
+ * When the heading itself is missing (blank diary / note without the section),
+ * the tasks section is created from `opts.boards` first, so the note never
+ * depends on having been created from a template. */
+function insertTaskIntoSection(content, heading, taskLine, board = null, opts = {}) {
+  const { boards = [], headingLevel = 2 } = opts || {};
   const text = String(content || "");
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const lines = text.split(/\r?\n/);
@@ -485,6 +509,19 @@ function insertTaskIntoSection(content, heading, taskLine, board = null) {
   if (heading) {
     const hre = new RegExp(`^#{1,6}\\s+${escapeRegExp(heading)}\\s*$`);
     headingIdx = lines.findIndex((l) => hre.test(l));
+  }
+
+  let createdHeading = false;
+  if (heading && headingIdx < 0) {
+    const level = Math.min(Math.max(Number(headingLevel) || 2, 1), 6);
+    const list = Array.isArray(boards) && boards.length ? boards : board ? [board] : [];
+    const skeleton = buildDiarySkeleton(heading, list, level).split("\n");
+    while (skeleton.length && skeleton[skeleton.length - 1] === "") skeleton.pop();
+    while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
+    if (lines.length) lines.push("");
+    lines.push(...skeleton);
+    headingIdx = lines.length - skeleton.length;
+    createdHeading = true;
   }
 
   if (headingIdx >= 0) {
@@ -498,7 +535,8 @@ function insertTaskIntoSection(content, heading, taskLine, board = null) {
       }
     }
     if (board) {
-      return insertIntoBoardSection(lines, headingIdx, level, end, board, taskLine, eol);
+      const out = insertIntoBoardSection(lines, headingIdx, level, end, board, taskLine, eol);
+      return createdHeading ? `${out}${eol}` : out;
     }
     let lastTaskIdx = -1;
     for (let i = headingIdx + 1; i < end; i++) {
@@ -515,7 +553,7 @@ function insertTaskIntoSection(content, heading, taskLine, board = null) {
       while (insertAt - 1 > headingIdx && lines[insertAt - 1].trim() === "") insertAt--;
     }
     lines.splice(insertAt, 0, taskLine);
-    return lines.join(eol);
+    return createdHeading ? `${lines.join(eol)}${eol}` : lines.join(eol);
   }
 
   while (lines.length && lines[lines.length - 1] === "") lines.pop();
@@ -2113,19 +2151,24 @@ class EisenhowerMatrixPlugin extends Plugin {
           }
         }
       }
-      if (!content) content = `# ${today}\n`;
+      if (!content) {
+        content = buildDiarySkeleton(this.settings.newTaskHeading, this.settings.boards || []);
+      }
       content = insertTaskIntoSection(
         content,
         this.settings.newTaskHeading,
         line,
-        meta.board || null
+        meta.board || null,
+        { boards: this.settings.boards || [] }
       );
       await this.app.vault.create(path, content);
       return path;
     }
 
     await this.app.vault.process(file, (content) =>
-      insertTaskIntoSection(content, this.settings.newTaskHeading, line, meta.board || null)
+      insertTaskIntoSection(content, this.settings.newTaskHeading, line, meta.board || null, {
+        boards: this.settings.boards || [],
+      })
     );
     return path;
   }
@@ -2188,6 +2231,7 @@ EisenhowerMatrixPlugin.model = {
   buildMatrix,
   replaceTaskLine,
   insertTaskIntoSection,
+  buildDiarySkeleton,
   expandDate,
   renderTemplate,
   getQuadrant,
