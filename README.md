@@ -47,6 +47,16 @@ Fork 自 [oamadorr/eisenhower-matrix-obsidian](https://github.com/oamadorr/eisen
 - 筛选中只选中一个板块时，新建任务的默认板块自动跟随它；多选或不选时保持上次选择。
 - 设置里改名不会改写旧日记的小节标题；旧名称会作为额外板块继续被识别、显示。
 
+### 番茄钟
+
+顶部输入模块右侧是一块独立的番茄钟，只做倒计时、不绑定任何任务：
+
+- **布局**：输入卡片收窄到左侧（`flex: 1`），右侧固定一块 210–264px 的番茄钟卡片，两块等高；面板宽度不足 780px 时自动改为上下排列。
+- **操作**：大号时间显示 + 圆形开始/暂停按钮；底行「专注 / 短休 / 长休」三段切换（默认 25 / 5 / 15 分钟，在设置里改）；右上角 ↻ 重置。
+- **状态**：专注中卡片变淡强调色底 + 细描边 + 底边进度条；短休/长休换成绿色系；标题随状态显示「专注中 / 短休中 / 长休中」，左上圆点同色。
+- **到点**：弹一条 Notice + 一声短提示音（Web Audio 合成，无音频文件）；专注结束自动切到短休待机并 `今日 +1`，休息结束自动切回专注待机，**不会自动开始下一段**。今日完成数按本地日期跨天清零。
+- **持久化**：状态（模式、剩余秒数、结束时间戳、今日计数）随设置写进 `data.json`；关闭面板或重启 Obsidian 后恢复，运行中以时间戳校准，不靠累减。若到点时 Obsidian 没开着，则只恢复待机、不补计数。
+
 ### 行为约定
 
 - **只认带标签的待办**：没标签的 `- [ ]` 完全不进入矩阵，也不受影响——装上就是空矩阵。
@@ -74,6 +84,7 @@ Fork 自 [oamadorr/eisenhower-matrix-obsidian](https://github.com/oamadorr/eisen
 | 板块 | `自媒体主线` `个人提升支线` `热爱生活` | 日记里该标题下的小节名；可改名、调顺序、增删，顺序即筛选与新建任务的顺序 |
 | 日记文件路径 | `10-个人日记/{{YYYY}}/{{YYYY-MM-DD}}.md` | 新任务落点，支持 `{{YYYY}} {{MM}} {{DD}} {{YYYY-MM-DD}}` |
 | 日记模板 | 空 | 可选：新建当天日记时的模板，支持 `{{date}}`、`{{date:YYYY/MM/DD}}`、`{{title}}`；不填或文件缺失时按「板块」设置生成任务节骨架 |
+| 番茄钟时长 | `25` / `5` / `15` 分钟 | 专注、短休、长休三段时长，可各改 1–180 分钟 |
 
 ## 安装
 
@@ -87,7 +98,7 @@ Fork 自 [oamadorr/eisenhower-matrix-obsidian](https://github.com/oamadorr/eisen
 npm test          # 等价于 node --test tests/model.test.js
 ```
 
-纯函数一览：`parseTaskLine / formatTaskLine / lineSetDone / lineSetQuadrant / lineClearQuadrant / lineSetText / lineSetDate / lineSetPerson / extractTasks / buildMatrix / replaceTaskLine / insertTaskIntoSection / buildDiarySkeleton / expandDate / renderTemplate`。
+纯函数一览：`parseTaskLine / formatTaskLine / lineSetDone / lineSetQuadrant / lineClearQuadrant / lineSetText / lineSetDate / lineSetPerson / extractTasks / buildMatrix / replaceTaskLine / insertTaskIntoSection / buildDiarySkeleton / expandDate / renderTemplate / pomodoroMinutes / pomodoroDurationSeconds / formatPomodoroClock / normalizePomodoroState`。
 
 ## 与上游的差异清单
 
@@ -102,6 +113,7 @@ npm test          # 等价于 node --test tests/model.test.js
 - 板块交互调整（v0.5.2）：板块选择器从输入行移到第二行「紧急」「重要」右侧；顶部改为「板块筛选」多选 chips（只列板块，不选即全部，带清空/状态提示）；单选一个板块时添加目标自动跟随。
 - 板块选择器美化（v0.5.3）：原生 `<select>` 换成主题化胶囊按钮（板块前缀 + 板块配色圆点 + 名称 + 下拉箭头），点击弹出 Obsidian 菜单、当前项带勾选；圆点颜色与卡片板块徽章一一对应。
 - 板块筛选条（v0.5.4，方案 B）：筛选行收进浅底圆角底条（10px，与输入区卡片一致），标题后细竖线分隔；板块前加同色圆点，未选透明融入底条，选中变为浮起的浅色小胶囊；右侧「全部/清空」靠右对齐。
+- 番茄钟（v0.6.0）：顶部拆成左右两栏，输入模块收窄，右侧放一块独立倒计时卡片（专注/短休/长休、今日完成数、进度条、到点提示音 + Notice）；不绑定任务，状态随设置持久化。
 - 舍弃与完成分离（v0.3.0）：去掉 `autoCompleteEliminate`；`#q4` 不勾选、无复选框，卡片标「已舍弃」；舍弃象限计数改为「已舍弃 N」；隐藏已完成与 7 天窗口不影响舍弃的任务。
 - 设置页全部换成日记版选项。
 - 界面全量汉化（v0.2.0）：象限名、弹窗、按钮、提示、设置项、命令面板与通知均为中文；日期显示为「12月26日」。

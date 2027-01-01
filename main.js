@@ -43,9 +43,52 @@ const DEFAULT_SETTINGS = {
   newTaskHeading: "今天要完成的事",
   /* Board sections live as sub-headings under newTaskHeading in a diary */
   boards: ["自媒体主线", "个人提升支线", "热爱生活"],
+  pomodoroFocusMinutes: 25,
+  pomodoroShortMinutes: 5,
+  pomodoroLongMinutes: 15,
   dailyNotePath: "10-个人日记/{{YYYY}}/{{YYYY-MM-DD}}.md",
   dailyTemplate: "",
 };
+
+/* ── Pomodoro: a standalone countdown, never tied to tasks ── */
+const POMODORO_MODES = {
+  focus: { label: "专注", title: "专注中", settingKey: "pomodoroFocusMinutes", minutes: 25 },
+  short: { label: "短休", title: "短休中", settingKey: "pomodoroShortMinutes", minutes: 5 },
+  long: { label: "长休", title: "长休中", settingKey: "pomodoroLongMinutes", minutes: 15 },
+};
+const POMODORO_MODE_ORDER = ["focus", "short", "long"];
+
+function pomodoroMinutes(settings, mode) {
+  const meta = POMODORO_MODES[mode] || POMODORO_MODES.focus;
+  const raw = Number(settings ? settings[meta.settingKey] : NaN);
+  if (!Number.isFinite(raw) || raw <= 0) return meta.minutes;
+  return Math.min(180, Math.max(1, Math.round(raw)));
+}
+
+function pomodoroDurationSeconds(settings, mode) {
+  return pomodoroMinutes(settings, mode) * 60;
+}
+
+function formatPomodoroClock(totalSeconds) {
+  const s = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  const m = Math.floor(s / 60);
+  const sec = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+}
+
+/* Rebuild a sane timer state from whatever was saved on disk */
+function normalizePomodoroState(saved, settings, today = localDate(), now = Date.now()) {
+  const s = saved && typeof saved === "object" ? saved : {};
+  const mode = POMODORO_MODES[s.mode] ? s.mode : "focus";
+  const total = pomodoroDurationSeconds(settings, mode);
+  let remaining = Number(s.remaining);
+  if (!Number.isFinite(remaining) || remaining <= 0 || remaining > total) remaining = total;
+  const endAt = Number(s.endAt) || 0;
+  const running = !!s.running && endAt > now;
+  const sameDay = s.date === today;
+  const count = sameDay && Number.isFinite(Number(s.count)) ? Math.max(0, Math.floor(Number(s.count))) : 0;
+  return { mode, remaining, running, endAt: running ? endAt : 0, count, date: today };
+}
 
 const QUADRANTS = [
   {
@@ -977,9 +1020,12 @@ class EisenhowerView extends ItemView {
 
   async onOpen() {
     await this.render();
+    this.pomodoroTicker = window.setInterval(() => this.tickPomodoro(), 250);
   }
 
   async onClose() {
+    window.clearInterval(this.pomodoroTicker);
+    this.pomoRefs = null;
     window.clearTimeout(this.refreshTimer);
     if (this.mdComponent) this.mdComponent.unload();
   }
@@ -1004,6 +1050,202 @@ class EisenhowerView extends ItemView {
   clearDropHighlights() {
     const quadrants = this.containerEl.querySelectorAll(".eisenhower-quadrant");
     quadrants.forEach((el) => el.classList.remove("quadrant-dragover"));
+  }
+
+  /* ── Pomodoro: a standalone countdown; state lives on the plugin ── */
+  buildPomodoro() {
+    const root = createDiv({ cls: "eisenhower-pomodoro" });
+    const head = root.createDiv({ cls: "pomo-head" });
+    const title = head.createSpan({ cls: "pomo-title" });
+    title.createSpan({ cls: "pomo-dot" });
+    const titleText = title.createSpan({ text: "番茄钟" });
+    head.createDiv({ cls: "pomo-head-spacer" });
+    const today = head.createSpan({ cls: "pomo-today", text: "今日 0" });
+    const resetBtn = head.createEl("button", {
+      cls: "pomo-reset",
+      attr: { type: "button", "aria-label": "重置番茄钟", title: "重置" },
+    });
+    setIcon(resetBtn, "rotate-ccw");
+
+    const main = root.createDiv({ cls: "pomo-main" });
+    const time = main.createSpan({ cls: "pomo-time", text: "25:00" });
+    const startBtn = main.createEl("button", {
+      cls: "pomo-start",
+      attr: { type: "button", "aria-label": "开始", title: "开始" },
+    });
+
+    const modes = root.createDiv({ cls: "pomo-modes" });
+    const modeBtns = {};
+    for (const mode of POMODORO_MODE_ORDER) {
+      const btn = modes.createEl("button", {
+        cls: "pomo-mode-btn",
+        text: POMODORO_MODES[mode].label,
+        attr: { type: "button" },
+      });
+      btn.addEventListener("click", () => this.setPomodoroMode(mode));
+      modeBtns[mode] = btn;
+    }
+    const progress = root.createDiv({ cls: "pomo-progress" });
+
+    startBtn.addEventListener("click", () => this.togglePomodoro());
+    resetBtn.addEventListener("click", () => this.resetPomodoro());
+
+    this.pomoRefs = {
+      root,
+      titleText,
+      today,
+      time,
+      startBtn,
+      modeBtns,
+      progress,
+      shownClock: "",
+      shownRunning: null,
+      shownMode: null,
+    };
+    this.updatePomodoroUI();
+    return root;
+  }
+
+  updatePomodoroUI() {
+    const refs = this.pomoRefs;
+    if (!refs) return;
+    const p = this.plugin.pomodoro;
+    const total = pomodoroDurationSeconds(this.plugin.settings, p.mode);
+    const remaining = p.running
+      ? Math.max(0, Math.ceil((p.endAt - Date.now()) / 1000))
+      : Math.max(0, p.remaining);
+
+    refs.root.classList.toggle("is-running", !!p.running);
+    refs.root.classList.toggle("is-rest", p.mode !== "focus");
+    refs.titleText.textContent = p.running ? POMODORO_MODES[p.mode].title : "番茄钟";
+    refs.today.textContent = `今日 ${p.count}`;
+
+    const clock = formatPomodoroClock(remaining);
+    if (refs.shownClock !== clock) {
+      refs.shownClock = clock;
+      refs.time.textContent = clock;
+    }
+    if (refs.shownRunning !== p.running) {
+      refs.shownRunning = p.running;
+      setIcon(refs.startBtn, p.running ? "pause" : "play");
+      const label = p.running ? "暂停" : "开始";
+      refs.startBtn.setAttribute("aria-label", label);
+      refs.startBtn.setAttribute("title", label);
+    }
+    if (refs.shownMode !== p.mode) {
+      refs.shownMode = p.mode;
+      for (const mode of POMODORO_MODE_ORDER) {
+        refs.modeBtns[mode].classList.toggle("is-active", mode === p.mode);
+      }
+    }
+    const pct = total > 0 ? Math.min(100, Math.max(0, (1 - remaining / total) * 100)) : 0;
+    refs.progress.style.width = `${pct.toFixed(1)}%`;
+  }
+
+  tickPomodoro() {
+    if (!this.pomoRefs) return;
+    const p = this.plugin.pomodoro;
+    const today = localDate();
+    if (p.date !== today) {
+      p.date = today;
+      p.count = 0;
+      this.plugin.saveSettings().catch(() => {});
+    }
+    if (p.running && Date.now() >= p.endAt) {
+      this.completePomodoro();
+      return;
+    }
+    this.updatePomodoroUI();
+  }
+
+  async togglePomodoro() {
+    const p = this.plugin.pomodoro;
+    const now = Date.now();
+    if (p.running) {
+      p.remaining = Math.max(0, Math.ceil((p.endAt - now) / 1000));
+      p.running = false;
+      p.endAt = 0;
+    } else {
+      const total = pomodoroDurationSeconds(this.plugin.settings, p.mode);
+      if (!Number.isFinite(p.remaining) || p.remaining <= 0 || p.remaining > total) {
+        p.remaining = total;
+      }
+      p.running = true;
+      p.endAt = now + p.remaining * 1000;
+    }
+    await this.plugin.saveSettings();
+    this.updatePomodoroUI();
+  }
+
+  async resetPomodoro() {
+    const p = this.plugin.pomodoro;
+    p.running = false;
+    p.endAt = 0;
+    p.remaining = pomodoroDurationSeconds(this.plugin.settings, p.mode);
+    await this.plugin.saveSettings();
+    this.updatePomodoroUI();
+  }
+
+  async setPomodoroMode(mode) {
+    if (!POMODORO_MODES[mode]) return;
+    const p = this.plugin.pomodoro;
+    if (p.mode === mode && !p.running) return;
+    p.mode = mode;
+    p.running = false;
+    p.endAt = 0;
+    p.remaining = pomodoroDurationSeconds(this.plugin.settings, mode);
+    await this.plugin.saveSettings();
+    this.updatePomodoroUI();
+  }
+
+  completePomodoro() {
+    const p = this.plugin.pomodoro;
+    const finished = p.mode;
+    p.running = false;
+    p.endAt = 0;
+    let message;
+    if (finished === "focus") {
+      p.count = (Number(p.count) || 0) + 1;
+      p.mode = "short";
+      p.remaining = pomodoroDurationSeconds(this.plugin.settings, "short");
+      message = `专注完成 · 今日第 ${p.count} 个，休息一下`;
+    } else {
+      p.mode = "focus";
+      p.remaining = pomodoroDurationSeconds(this.plugin.settings, "focus");
+      message = "休息结束，回来继续专注吧";
+    }
+    new Notice(message, 5000);
+    this.playPomodoroChime(finished !== "focus");
+    this.plugin.saveSettings().catch(() => {});
+    this.updatePomodoroUI();
+  }
+
+  /* Short synthesized chime (no asset files); silently skipped if audio is unavailable */
+  playPomodoroChime(isRest) {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      const notes = isRest ? [523.25, 659.25] : [659.25, 880, 1046.5];
+      const start = ctx.currentTime + 0.02;
+      notes.forEach((freq, i) => {
+        const t = start + i * 0.16;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(0.18, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.5);
+      });
+      window.setTimeout(() => ctx.close().catch(() => {}), 1600);
+    } catch (err) {
+      /* audio is a nice-to-have; never break the countdown */
+    }
   }
 
   promptAndMoveTask(task, toQuadrant) {
@@ -1035,8 +1277,9 @@ class EisenhowerView extends ItemView {
 
     const wrap = container.createDiv({ cls: "eisenhower-container" });
 
-    /* ── Input area ── */
-    const inputArea = wrap.createDiv({ cls: "eisenhower-input-area" });
+    /* ── Input area + Pomodoro share the top row ── */
+    const topRow = wrap.createDiv({ cls: "eisenhower-top-row" });
+    const inputArea = topRow.createDiv({ cls: "eisenhower-input-area" });
 
     const inputRow = inputArea.createDiv({ cls: "eisenhower-input-row" });
     const input = inputRow.createEl("input", {
@@ -1218,6 +1461,9 @@ class EisenhowerView extends ItemView {
       this.hideCompleted = !this.hideCompleted;
       this.render();
     });
+
+    this.pomoRefs = null;
+    topRow.appendChild(this.buildPomodoro());
 
     const addTask = async () => {
       const text = input.value.trim();
@@ -1969,6 +2215,34 @@ class EisenhowerSettingTab extends PluginSettingTab {
           })
       );
 
+    containerEl.createEl("h3", { text: "番茄钟" });
+    const pomodoroFields = [
+      ["pomodoroFocusMinutes", "focus", "专注时长（分钟）", "默认 25 分钟。"],
+      ["pomodoroShortMinutes", "short", "短休时长（分钟）", "默认 5 分钟。"],
+      ["pomodoroLongMinutes", "long", "长休时长（分钟）", "默认 15 分钟。"],
+    ];
+    for (const [key, mode, name, desc] of pomodoroFields) {
+      new Setting(containerEl)
+        .setName(name)
+        .setDesc(desc)
+        .addText((text) =>
+          text
+            .setPlaceholder(String(DEFAULT_SETTINGS[key]))
+            .setValue(String(this.plugin.settings[key]))
+            .onChange(async (value) => {
+              const n = Number(value);
+              this.plugin.settings[key] =
+                Number.isFinite(n) && n > 0
+                  ? Math.min(180, Math.max(1, Math.round(n)))
+                  : DEFAULT_SETTINGS[key];
+              const p = this.plugin.pomodoro;
+              if (p && !p.running && p.mode === mode) {
+                p.remaining = pomodoroDurationSeconds(this.plugin.settings, mode);
+              }
+              await this.save();
+            })
+        );
+    }
   }
 }
 
@@ -1977,6 +2251,7 @@ class EisenhowerSettingTab extends PluginSettingTab {
 class EisenhowerMatrixPlugin extends Plugin {
   async onload() {
     await this.loadSettings();
+    this.initPomodoro();
 
     this.registerView(VIEW_TYPE, (leaf) => new EisenhowerView(leaf, this));
 
@@ -2043,7 +2318,20 @@ class EisenhowerMatrixPlugin extends Plugin {
     delete this.settings.autoCompleteEliminate;
   }
 
+  /* Pomodoro state: persisted with settings, never touches any task */
+  initPomodoro() {
+    this.pomodoro = normalizePomodoroState(this.settings.pomodoroState, this.settings);
+    /* The countdown expired while Obsidian was closed: don't count it, just idle */
+    if (this.pomodoro.running && this.pomodoro.endAt <= Date.now()) {
+      this.pomodoro.running = false;
+      this.pomodoro.endAt = 0;
+      this.pomodoro.remaining = pomodoroDurationSeconds(this.settings, this.pomodoro.mode);
+    }
+    this.settings.pomodoroState = { ...this.pomodoro };
+  }
+
   async saveSettings() {
+    if (this.pomodoro) this.settings.pomodoroState = { ...this.pomodoro };
     await this.saveData(this.settings);
   }
 
@@ -2281,6 +2569,12 @@ EisenhowerMatrixPlugin.model = {
   expandDate,
   renderTemplate,
   getQuadrant,
+  POMODORO_MODES,
+  POMODORO_MODE_ORDER,
+  pomodoroMinutes,
+  pomodoroDurationSeconds,
+  formatPomodoroClock,
+  normalizePomodoroState,
 };
 
 module.exports = EisenhowerMatrixPlugin;

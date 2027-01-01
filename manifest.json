@@ -1,9 +1,9 @@
 {
   "id": "diary-eisenhower-matrix",
   "name": "日记四象限",
-  "version": "0.5.4",
+  "version": "0.6.0",
   "minAppVersion": "1.4.0",
-  "description": "把日记里的复选框待办变成四象限视图：给待办加上 #q1–#q4 标签就会出现在对应象限，在矩阵里的改动会写回日记原行；支持按板块（日记小节）分组筛选。",
+  "description": "把日记里的复选框待办变成四象限视图：给待办加上 #q1–#q4 标签就会出现在对应象限，在矩阵里的改动会写回日记原行；支持按板块（日记小节）分组筛选；顶部带独立番茄钟倒计时。",
   "author": "八弟（fork 自 Amador Rosa 的 Eisenhower Matrix）",
   "authorUrl": "https://github.com/oamadorr/eisenhower-matrix-obsidian",
   "isDesktopOnly": false

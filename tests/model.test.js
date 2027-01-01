@@ -589,3 +589,79 @@ test("diffDays handles month and year boundaries", () => {
   assert.equal(m.diffDays("2026-12-30", "2027-01-02"), 3);
   assert.equal(m.diffDays("2026-11-01", "2026-12-26"), 55);
 });
+
+test("pomodoro: clock formatting", () => {
+  assert.equal(m.formatPomodoroClock(1500), "25:00");
+  assert.equal(m.formatPomodoroClock(59), "00:59");
+  assert.equal(m.formatPomodoroClock(0), "00:00");
+  assert.equal(m.formatPomodoroClock(-5), "00:00");
+  assert.equal(m.formatPomodoroClock(65.4), "01:05");
+});
+
+test("pomodoro: durations come from settings with sane fallbacks", () => {
+  const s = { ...m.DEFAULT_SETTINGS };
+  assert.equal(m.pomodoroMinutes(s, "focus"), 25);
+  assert.equal(m.pomodoroMinutes(s, "short"), 5);
+  assert.equal(m.pomodoroMinutes(s, "long"), 15);
+  assert.equal(m.pomodoroDurationSeconds(s, "focus"), 1500);
+  assert.equal(m.pomodoroMinutes({ ...s, pomodoroFocusMinutes: 40 }, "focus"), 40);
+  assert.equal(m.pomodoroMinutes({ ...s, pomodoroFocusMinutes: 0 }, "focus"), 25);
+  assert.equal(m.pomodoroMinutes({ ...s, pomodoroFocusMinutes: 999 }, "focus"), 180);
+});
+
+test("pomodoro: state normalizes on a fresh day", () => {
+  const s = { ...m.DEFAULT_SETTINGS };
+  const st = m.normalizePomodoroState(
+    { mode: "focus", remaining: 900, running: false, endAt: 0, count: 4, date: "2026-12-31" },
+    s,
+    "2027-01-01",
+    1000
+  );
+  assert.deepEqual(st, {
+    mode: "focus",
+    remaining: 900,
+    running: false,
+    endAt: 0,
+    count: 0,
+    date: "2027-01-01",
+  });
+});
+
+test("pomodoro: stale running state and bad values can't wedge the timer", () => {
+  const s = { ...m.DEFAULT_SETTINGS };
+  const stale = m.normalizePomodoroState(
+    { mode: "short", remaining: 100, running: true, endAt: 5000, count: 2, date: "2027-01-01" },
+    s,
+    "2027-01-01",
+    10_000
+  );
+  assert.equal(stale.running, false);
+  assert.equal(stale.endAt, 0);
+  assert.equal(stale.remaining, 100);
+  assert.equal(stale.count, 2);
+
+  const live = m.normalizePomodoroState(
+    { mode: "long", remaining: 100, running: true, endAt: 5000, count: 2, date: "2027-01-01" },
+    s,
+    "2027-01-01",
+    4000
+  );
+  assert.equal(live.running, true);
+  assert.equal(live.endAt, 5000);
+
+  const broken = m.normalizePomodoroState(
+    { mode: "nope", remaining: -3, running: false, endAt: 0, count: "x", date: "2027-01-01" },
+    s,
+    "2027-01-01"
+  );
+  assert.equal(broken.mode, "focus");
+  assert.equal(broken.remaining, 1500);
+  assert.equal(broken.count, 0);
+
+  const over = m.normalizePomodoroState(
+    { mode: "short", remaining: 9999, running: false, endAt: 0, count: 1, date: "2027-01-01" },
+    s,
+    "2027-01-01"
+  );
+  assert.equal(over.remaining, 300);
+});

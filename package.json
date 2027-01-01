@@ -1,6 +1,6 @@
 {
   "name": "obsidian-eisenhower-diary",
-  "version": "0.5.4",
+  "version": "0.6.0",
   "private": true,
   "description": "日记四象限 — Obsidian 插件：把日记里的复选框待办呈现为四象限视图",
   "scripts": {
